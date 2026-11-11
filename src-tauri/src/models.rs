@@ -95,6 +95,56 @@ pub struct ServerPayload {
     pub enabled: bool,
 }
 
+#[derive(Debug, Serialize, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeConnection {
+    Reachable,
+    Unreachable,
+    Unknown,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeTcp {
+    Passed,
+    Failed,
+    Skipped,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeAuth {
+    Passed,
+    Rejected,
+    NotVerified,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeReason {
+    Ok,
+    DnsError,
+    ConnectError,
+    TokenMismatch,
+    LoginRejected,
+    HandshakeError,
+    Timeout,
+    ClientUnavailable,
+    ConfigError,
+    Unknown,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ServerTestResult {
+    pub server_id: i64,
+    pub client_version: Option<String>,
+    pub connection: ProbeConnection,
+    pub tcp_probe: ProbeTcp,
+    pub auth: ProbeAuth,
+    pub reason: ProbeReason,
+    pub duration_ms: u64,
+}
+
 /// 隧道代理配置（对应 SQLite 中的 tunnels 表）
 ///
 /// 字段命名参考 frpc 的 proxy 配置，其中 `proxy_type` 序列化为 `type`，
@@ -157,7 +207,8 @@ pub struct Tunnel {
 
 /// 新增 / 编辑隧道的提交数据
 #[derive(Debug, Serialize, Deserialize)]
-pub struct TunnelPayload {    /// 编辑时携带，新增时为空
+pub struct TunnelPayload {
+    /// 编辑时携带，新增时为空
     pub id: Option<i64>,
     pub name: String,
     #[serde(rename = "type")]
@@ -345,4 +396,3 @@ pub struct FrpcExitEvent {
     /// 退出时对应的 Frpc 版本号
     pub version: Option<String>,
 }
-

@@ -50,6 +50,17 @@ export interface ServerPayload {
   enabled: boolean
 }
 
+export interface ServerTestResult {
+  server_id: number
+  client_version: string | null
+  connection: "reachable" | "unreachable" | "unknown"
+  tcp_probe: "passed" | "failed" | "skipped"
+  auth: "passed" | "rejected" | "not_verified"
+  reason: "ok" | "dns_error" | "connect_error" | "token_mismatch" | "login_rejected"
+    | "handshake_error" | "timeout" | "client_unavailable" | "config_error" | "unknown"
+  duration_ms: number
+}
+
 /** 协议下拉选项 */
 export const SERVER_PROTOCOLS: { value: ServerProtocol; label: string }[] = [
   { value: "tcp", label: "TCP" },

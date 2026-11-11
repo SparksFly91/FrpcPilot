@@ -152,6 +152,39 @@
     }
   },
   "server": {
+    "test": "测试",
+    "testing": "检测中",
+    "testResult": {
+      "title": "服务器「{name}」检测结果",
+      "meta": "Frpc：{version} · 检测耗时：{seconds} 秒",
+      "noClient": "无可用版本",
+      "tcp": {
+        "passed": "TCP 探测：端口可连接",
+        "failed": "TCP 探测：未能连接端口"
+      },
+      "connection": {
+        "reachable": "连接：地址与端口可连接",
+        "unreachable": "连接：地址或端口不可连接",
+        "unknown": "连接：尚未确认"
+      },
+      "auth": {
+        "passed": "鉴权：登录验证通过",
+        "rejected": "鉴权：登录被拒绝",
+        "not_verified": "鉴权：未能验证"
+      },
+      "reasons": {
+        "ok": "连接成功，服务器已接受当前登录配置。",
+        "dns_error": "服务器地址解析失败，请检查域名与 DNS 设置。",
+        "connect_error": "无法建立连接，请检查地址、端口、防火墙及 frps 监听配置。",
+        "token_mismatch": "已连接服务器，但 token 不匹配，请检查鉴权 token。",
+        "login_rejected": "服务器拒绝登录，请检查 frpc / frps 版本兼容性和服务端登录限制。",
+        "handshake_error": "frp 握手失败，请检查传输协议、TLS 设置及端口是否为 frps 服务。",
+        "timeout": "检测超时，无法确认登录结果，请检查网络和服务器设置后重试。",
+        "client_unavailable": "无可执行的当前平台 frpc，请下载或导入版本；已选版本不可用时请重新选择。",
+        "config_error": "检测配置无法写入或当前 frpc 不支持此配置，请检查目录权限及客户端版本。",
+        "unknown": "未获得明确的登录结果，请检查客户端版本和服务器设置后重试。"
+      }
+    },
     "refresh": "刷新",
     "add": "新增服务器",
     "empty": "暂无服务器，点击右上角新增",

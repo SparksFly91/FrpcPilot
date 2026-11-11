@@ -39,38 +39,37 @@
 
     <a-divider class="!my-3" />
 
-    <!-- 底部开关 -->
-    <div class="flex items-center justify-end gap-6">
-      <label class="flex cursor-pointer items-center gap-2 text-xs">
-        <a-switch
-          size="small"
-          :checked="server.pinned"
-          @change="onPinnedChange"
-        />
-        <span>{{ t("server.pinned") }}</span>
-      </label>
-      <label class="flex cursor-pointer items-center gap-2 text-xs">
-        <a-switch
-          size="small"
-          :checked="server.enabled"
-          @change="onEnabledChange"
-        />
-        <span>{{ t("server.enabled") }}</span>
-      </label>
+    <!-- 连接检测与底部开关 -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <a-button size="small" :icon="h(ApiOutlined)" :loading="testing" :disabled="testing"
+        :aria-busy="testing" @click="emit('test')">
+        {{ t(testing ? "server.testing" : "server.test") }}
+      </a-button>
+      <div class="flex items-center gap-6">
+        <label class="flex cursor-pointer items-center gap-2 text-xs">
+          <a-switch size="small" :checked="server.pinned" @change="onPinnedChange" />
+          <span>{{ t("server.pinned") }}</span>
+        </label>
+        <label class="flex cursor-pointer items-center gap-2 text-xs">
+          <a-switch size="small" :checked="server.enabled" @change="onEnabledChange" />
+          <span>{{ t("server.enabled") }}</span>
+        </label>
+      </div>
     </div>
   </a-card>
 </template>
 
 <script setup lang="ts">
 import { h } from "vue"
-import { DeleteOutlined, EditOutlined } from "@ant-design/icons-vue"
+import { ApiOutlined, DeleteOutlined, EditOutlined } from "@ant-design/icons-vue"
 import { useI18n } from "vue-i18n"
 import type { Server } from "@/types/server"
 
-defineProps<{ server: Server }>()
+defineProps<{ server: Server; testing?: boolean }>()
 
 const emit = defineEmits<{
   edit: []
+  test: []
   delete: []
   toggleEnabled: [value: boolean]
   togglePinned: [value: boolean]

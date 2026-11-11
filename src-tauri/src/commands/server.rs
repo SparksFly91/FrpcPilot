@@ -2,7 +2,10 @@ use sqlx::SqlitePool;
 use tauri::State;
 use tauri_helper::auto_collect_command;
 
-use crate::models::{ApiResponse, Server, ServerPayload};
+use super::frp::current_platform;
+use crate::models::{ApiResponse, Server, ServerPayload, ServerTestResult};
+use crate::services::server_probe::{ProbeClient, ServerProbe};
+use crate::services::storage::StoragePaths;
 
 /// 允许的传输协议（对应 transport.protocol）
 const PROTOCOLS: [&str; 4] = ["tcp", "kcp", "quic", "websocket"];
@@ -91,6 +94,42 @@ pub async fn get_server_list(
         Ok(list) => ApiResponse::success(list),
         Err(e) => ApiResponse::error(500, &e.to_string()),
     })
+}
+
+/// 使用独立 frpc 登录探测，不改变正式运行器或服务器启用状态。
+#[tauri::command]
+#[auto_collect_command]
+pub async fn test_server(
+    state: State<'_, SqlitePool>,
+    paths: State<'_, StoragePaths>,
+    probe: State<'_, ServerProbe>,
+    id: i64,
+    download_id: Option<i64>,
+) -> Result<ApiResponse<ServerTestResult>, String> {
+    let server = match fetch_by_id(&state, id).await {
+        Ok(server) => server,
+        Err(sqlx::Error::RowNotFound) => return Ok(ApiResponse::error(404, "服务器不存在")),
+        Err(error) => return Err(error.to_string()),
+    };
+    let (os, arch) = current_platform();
+    let clients = sqlx::query_as::<_, (String, Option<String>, String, String)>(
+        "SELECT version, frpc_path, os, arch FROM frp_downloads \
+         WHERE (? IS NULL OR id = ?) ORDER BY created_at DESC, id DESC",
+    )
+    .bind(download_id)
+    .bind(download_id)
+    .fetch_all(&*state)
+    .await
+    .map_err(|error| error.to_string())?;
+    let client = clients
+        .into_iter()
+        .find_map(|(version, path, client_os, client_arch)| {
+            let path = path.filter(|path| !path.trim().is_empty())?;
+            (client_os == os && client_arch == arch && std::path::Path::new(&path).is_file())
+                .then_some(ProbeClient { version, path })
+        });
+    let result = probe.test(server, client, paths.run()).await?;
+    Ok(ApiResponse::success(result))
 }
 
 /// 新增服务器

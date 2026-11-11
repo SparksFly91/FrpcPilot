@@ -152,6 +152,39 @@
     }
   },
   "server": {
+    "test": "Test",
+    "testing": "Testing",
+    "testResult": {
+      "title": "Test result for \"{name}\"",
+      "meta": "Frpc: {version} · Test duration: {seconds}s",
+      "noClient": "No available client",
+      "tcp": {
+        "passed": "TCP probe: port reachable",
+        "failed": "TCP probe: could not connect to the port"
+      },
+      "connection": {
+        "reachable": "Connection: address and port reachable",
+        "unreachable": "Connection: address or port unreachable",
+        "unknown": "Connection: not confirmed"
+      },
+      "auth": {
+        "passed": "Authentication: login accepted",
+        "rejected": "Authentication: login rejected",
+        "not_verified": "Authentication: not verified"
+      },
+      "reasons": {
+        "ok": "Connected successfully. The server accepted the current login configuration.",
+        "dns_error": "Address resolution failed. Check the hostname and DNS settings.",
+        "connect_error": "Could not connect. Check the address, port, firewall and frps listener settings.",
+        "token_mismatch": "Connected to the server, but the token does not match. Check the authentication token.",
+        "login_rejected": "The server rejected the login. Check frpc/frps version compatibility and server login restrictions.",
+        "handshake_error": "The frp handshake failed. Check the transport protocol, TLS settings and whether the port serves frps.",
+        "timeout": "The test timed out before login could be confirmed. Check the network and server settings, then retry.",
+        "client_unavailable": "No executable frpc for this platform. Download or import a version, or select another client if the selected one is unavailable.",
+        "config_error": "Could not write the test configuration, or this frpc version does not support it. Check directory permissions and the client version.",
+        "unknown": "No definite login result was received. Check the client version and server settings, then retry."
+      }
+    },
     "refresh": "Refresh",
     "add": "Add server",
     "empty": "No servers yet. Click Add in the top right corner.",

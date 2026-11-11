@@ -12,7 +12,7 @@ use crate::commands::frp::{
 use crate::commands::runner::{get_frpc_status, start_frpc, stop_frpc};
 use crate::commands::server::{
     create_server, delete_server, get_server_list, set_server_enabled, set_server_pinned,
-    update_server,
+    test_server, update_server,
 };
 use crate::commands::storage::{PreferencesLock, get_preferences, set_preferences};
 use crate::commands::system::{get_system_details, get_system_info, is_autostart_supported};
@@ -21,6 +21,7 @@ use crate::commands::tunnel::{
     update_tunnel,
 };
 use crate::services::runner::FrpcRunner;
+use crate::services::server_probe::ServerProbe;
 use crate::services::storage::{self, StoragePaths};
 use crate::services::system::SystemStats;
 
@@ -45,6 +46,7 @@ pub fn run() {
     let mut builder = tauri::Builder::default()
         .manage(paths)
         .manage(PreferencesLock::default())
+        .manage(ServerProbe::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init()) // 对话框插件
         .plugin(tauri_plugin_updater::Builder::new().build()) // 更新插件
@@ -122,6 +124,7 @@ pub fn run() {
         // 应用退出时结束 frpc 子进程，避免残留后台进程
         if let RunEvent::Exit = event {
             app_handle.state::<FrpcRunner>().shutdown();
+            app_handle.state::<ServerProbe>().shutdown();
         }
     });
 }

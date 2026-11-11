@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import type { ApiResponse, Server, ServerPayload } from "@/types/server"
+import type { ApiResponse, Server, ServerPayload, ServerTestResult } from "@/types/server"
 
 /**
  * 调用后端命令并统一解包 ApiResponse。
@@ -43,4 +43,9 @@ export function setServerEnabled(id: number, enabled: boolean) {
 /** 置顶 / 取消置顶服务器 */
 export function setServerPinned(id: number, pinned: boolean) {
   return call<Server>("set_server_pinned", { id, pinned })
+}
+
+/** 通过独立 frpc 登录检测服务器；不改变服务器启用状态。 */
+export function testServer(id: number, downloadId?: number) {
+  return call<ServerTestResult>("test_server", { id, downloadId: downloadId ?? null })
 }

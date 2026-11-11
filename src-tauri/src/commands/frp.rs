@@ -36,7 +36,7 @@ fn http_client() -> Result<reqwest::Client, reqwest::Error> {
 }
 
 /// 当前运行平台（os + arch），并映射为 frp 发行包的命名
-fn current_platform() -> (String, String) {
+pub(crate) fn current_platform() -> (String, String) {
     let os = match std::env::consts::OS {
         "macos" => "darwin",
         other => other,

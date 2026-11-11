@@ -20,6 +20,7 @@
 
         <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           <ServerCard v-for="item in servers" :key="item.id" :server="item" @edit="openEdit(item)"
+            :testing="serverTest.testingIds.has(item.id)" @test="onTest(item)"
             @delete="onDelete(item)" @toggle-enabled="(value) => onToggleEnabled(item, value)"
             @toggle-pinned="(value) => onTogglePinned(item, value)" />
         </div>
@@ -34,15 +35,17 @@
 <script setup lang="ts">
 import { h } from "vue"
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons-vue"
-import { message } from "ant-design-vue"
+import { message, notification } from "ant-design-vue"
 import { useI18n } from "vue-i18n"
 import { deleteServer, getServerList, setServerEnabled, setServerPinned } from "@/api/server"
 import ServerCard from "@/components/server/ServerCard.vue"
 import ServerFormModal from "@/components/server/ServerFormModal.vue"
 import type { Server } from "@/types/server"
 import { isTauri } from "@/utils/window"
+import { useServerTestStore } from "@/stores/serverTest"
 
 const { t } = useI18n()
+const serverTest = useServerTestStore()
 
 const servers = ref<Server[]>([])
 const loading = ref(false)
@@ -51,6 +54,32 @@ const editing = ref<Server | null>(null)
 
 function errMsg(e: unknown) {
   return e instanceof Error ? e.message : String(e)
+}
+
+async function onTest(server: Server) {
+  if (!isTauri() || serverTest.testingIds.has(server.id)) return
+  try {
+    const result = await serverTest.test(server.id)
+    if (!result) return
+    const type = result.auth === "passed" ? "success"
+      : result.auth === "rejected" || result.connection === "unreachable" ? "error" : "warning"
+    notification[type]({
+      message: t("server.testResult.title", { name: server.name }),
+      description: h("div", { class: "space-y-1" }, [
+        h("p", t(`server.testResult.reasons.${result.reason}`)),
+        h("p", t(`server.testResult.connection.${result.connection}`)),
+        ...(result.tcp_probe === "skipped" ? [] : [h("p", t(`server.testResult.tcp.${result.tcp_probe}`))]),
+        h("p", t(`server.testResult.auth.${result.auth}`)),
+        h("p", { class: "text-xs opacity-60" }, t("server.testResult.meta", {
+          version: result.client_version ?? t("server.testResult.noClient"),
+          seconds: (result.duration_ms / 1000).toFixed(1),
+        })),
+      ]),
+      duration: result.reason === "ok" ? 5 : 10,
+    })
+  } catch (error) {
+    notification.error({ message: t("server.testResult.title", { name: server.name }), description: errMsg(error) })
+  }
 }
 
 /** 拉取服务器列表，silent 为 true 时静默刷新（不显示 loading） */
