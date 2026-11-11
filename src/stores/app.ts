@@ -2,9 +2,7 @@ import { defineStore } from "pinia"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { preferences } from "@/utils/preferences"
 import { chooseCustomBackground as chooseCustomBackgroundFile, getCustomBackground } from "@/api/background"
-import zhCN from "ant-design-vue/es/locale/zh_CN"
-import enUS from "ant-design-vue/es/locale/en_US"
-import { setI18nLanguage, type Language } from "@/i18n"
+import { antdLocales, DEFAULT_LANGUAGE, isLanguage, languageOptions, setI18nLanguage, type Language } from "@/i18n"
 import {
   DEFAULT_BACKGROUND,
   getBackgroundUrl,
@@ -21,7 +19,8 @@ export type ThemeMode = "light" | "dark" | "system"
  */
 export const useAppStore = defineStore("app", () => {
   // 安装目录内的持久化设置
-  const language = useStorage<Language>("frpcpilot:language", "zh-CN", preferences)
+  const language = useStorage<Language>("frpcpilot:language", DEFAULT_LANGUAGE, preferences)
+  if (!isLanguage(language.value)) language.value = DEFAULT_LANGUAGE
 
   const sidebarCollapsed = useStorage("frpcpilot:sidebar-collapsed", false, preferences)
 
@@ -120,7 +119,7 @@ export const useAppStore = defineStore("app", () => {
   const runStatus = ref<RunStatus>("stopped")
 
   // Ant Design Vue 组件库语言包
-  const antdLocale = computed(() => (language.value === "zh-CN" ? zhCN : enUS))
+  const antdLocale = computed(() => antdLocales[language.value] ?? antdLocales[DEFAULT_LANGUAGE])
 
   // 语言变化时同步到 vue-i18n
   watch(
@@ -134,7 +133,8 @@ export const useAppStore = defineStore("app", () => {
   }
 
   function toggleLanguage() {
-    language.value = language.value === "zh-CN" ? "en-US" : "zh-CN"
+    const index = languageOptions.findIndex((option) => option.key === language.value)
+    language.value = languageOptions[(index + 1) % languageOptions.length]!.key
   }
 
   function setBackground(value: BackgroundKey) {

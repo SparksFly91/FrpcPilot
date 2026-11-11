@@ -75,10 +75,19 @@
         if (savedTheme === 'dark' || savedTheme === 'light') {
           document.getElementById('startup-loader').dataset.theme = savedTheme;
         }
-        if (localStorage.getItem('frpcpilot:language') === 'en-US') {
-          document.getElementById('startup-label').textContent = 'FrpcPilot is starting';
-          document.documentElement.lang = 'en';
-        }
+        const startupLabels = {
+          'zh-CN': ['FrpcPilot正在启动中', 'zh-CN'],
+          'zh-TW': ['FrpcPilot正在啟動中', 'zh-TW'],
+          'en-US': ['FrpcPilot is starting', 'en'],
+          'ja-JP': ['FrpcPilotを起動しています', 'ja'],
+          'de-DE': ['FrpcPilot wird gestartet', 'de'],
+          'fr-FR': ['FrpcPilot démarre', 'fr'],
+          'es-ES': ['FrpcPilot se está iniciando', 'es'],
+        };
+        const savedLanguage = localStorage.getItem('frpcpilot:language');
+        const startupLanguage = startupLabels[savedLanguage] || startupLabels['zh-CN'];
+        document.getElementById('startup-label').textContent = startupLanguage[0];
+        document.documentElement.lang = startupLanguage[1];
       } catch { /* 存储不可用时仍显示默认启动画面。 */ }
     </script>
     <div id="app"></div>
