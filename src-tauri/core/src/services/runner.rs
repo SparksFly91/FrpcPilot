@@ -15,15 +15,18 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
-use chrono::Local;
-use tauri::{AppHandle, Emitter};
-
 use crate::models::{FrpcExitEvent, FrpcLogEvent, FrpcStatus};
+use chrono::Local;
 
 /// 实时日志事件名
 pub const LOG_EVENT: &str = "frpc-log";
 /// 进程退出事件名
 pub const EXIT_EVENT: &str = "frpc-exit";
+
+pub trait RunnerEvents: Send + Sync + 'static {
+    fn log(&self, event: FrpcLogEvent);
+    fn exit(&self, event: FrpcExitEvent);
+}
 
 type SharedLogFile = Arc<Mutex<File>>;
 
@@ -79,7 +82,7 @@ impl FrpcRunner {
     /// `frpc_path` 为可执行文件路径，`config_path` 为本次生成的 frpc.toml 路径。
     pub fn spawn(
         &self,
-        app: &AppHandle,
+        events: Arc<dyn RunnerEvents>,
         frpc_path: &str,
         config_path: &str,
         version: &str,
@@ -146,17 +149,17 @@ impl FrpcRunner {
 
         // 采集 stdout / stderr
         if let Some(stdout) = stdout {
-            spawn_reader(app.clone(), stdout, "stdout", log_file.clone());
+            spawn_reader(events.clone(), stdout, "stdout", log_file.clone());
         }
         if let Some(stderr) = stderr {
-            spawn_reader(app.clone(), stderr, "stderr", log_file.clone());
+            spawn_reader(events.clone(), stderr, "stderr", log_file.clone());
         }
 
         // 守护线程：轮询子进程是否退出
-        spawn_waiter(app.clone(), self.slot.clone(), token);
+        spawn_waiter(events.clone(), self.slot.clone(), token);
 
         emit_persisted_log(
-            app,
+            events.as_ref(),
             FrpcLogEvent {
                 time: None,
                 level: "INFO".to_string(),
@@ -170,7 +173,7 @@ impl FrpcRunner {
     }
 
     /// 停止 frpc（用户主动停止）。未运行时为空操作。
-    pub fn stop(&self, app: &AppHandle) -> Result<FrpcStatus, String> {
+    pub fn stop(&self, events: &dyn RunnerEvents) -> Result<FrpcStatus, String> {
         let mut guard = self.lock();
         if guard.is_none() {
             return Ok(FrpcStatus::default());
@@ -179,7 +182,7 @@ impl FrpcRunner {
         let log_file = guard.as_ref().map(|running| running.log_file.clone());
 
         emit_persisted_log(
-            app,
+            events,
             FrpcLogEvent {
                 time: None,
                 level: "WARN".to_string(),
@@ -201,7 +204,7 @@ impl FrpcRunner {
         drop(guard);
 
         emit_persisted_log(
-            app,
+            events,
             FrpcLogEvent {
                 time: None,
                 level: "WARN".to_string(),
@@ -211,7 +214,7 @@ impl FrpcRunner {
             log_file.as_ref(),
         );
         emit_exit(
-            app,
+            events,
             FrpcExitEvent {
                 reason: "stopped".to_string(),
                 code: None,
@@ -244,7 +247,7 @@ impl FrpcRunner {
 
 /// 持续读取子进程输出并推送日志事件
 fn spawn_reader<R: Read + Send + 'static>(
-    app: AppHandle,
+    events: Arc<dyn RunnerEvents>,
     pipe: R,
     source: &'static str,
     log_file: SharedLogFile,
@@ -262,7 +265,7 @@ fn spawn_reader<R: Read + Send + 'static>(
                     if line.trim().is_empty() {
                         continue;
                     }
-                    emit_persisted_log(&app, parse_line(source, &line), Some(&log_file));
+                    emit_persisted_log(events.as_ref(), parse_line(source, &line), Some(&log_file));
                 }
                 Err(_) => break,
             }
@@ -271,7 +274,7 @@ fn spawn_reader<R: Read + Send + 'static>(
 }
 
 /// 守护线程：轮询子进程状态，退出时清理并推送事件
-fn spawn_waiter(app: AppHandle, slot: Arc<Mutex<Option<Running>>>, token: u64) {
+fn spawn_waiter(events: Arc<dyn RunnerEvents>, slot: Arc<Mutex<Option<Running>>>, token: u64) {
     thread::spawn(move || {
         loop {
             thread::sleep(POLL_INTERVAL);
@@ -294,7 +297,7 @@ fn spawn_waiter(app: AppHandle, slot: Arc<Mutex<Option<Running>>>, token: u64) {
                     drop(guard);
                     let code = status.code();
                     emit_persisted_log(
-                        &app,
+                        events.as_ref(),
                         FrpcLogEvent {
                             time: None,
                             level: if code.unwrap_or(1) == 0 {
@@ -312,7 +315,7 @@ fn spawn_waiter(app: AppHandle, slot: Arc<Mutex<Option<Running>>>, token: u64) {
                         Some(&log_file),
                     );
                     emit_exit(
-                        &app,
+                        events.as_ref(),
                         FrpcExitEvent {
                             reason: "exited".to_string(),
                             code,
@@ -433,15 +436,19 @@ fn strip_ansi(input: &str) -> String {
 }
 
 /// 发送日志事件（失败时忽略，避免影响进程管理）
-fn emit_log(app: &AppHandle, event: FrpcLogEvent) {
-    let _ = app.emit(LOG_EVENT, event);
+fn emit_log(events: &dyn RunnerEvents, event: FrpcLogEvent) {
+    events.log(event);
 }
 
-fn emit_persisted_log(app: &AppHandle, event: FrpcLogEvent, log_file: Option<&SharedLogFile>) {
+fn emit_persisted_log(
+    events: &dyn RunnerEvents,
+    event: FrpcLogEvent,
+    log_file: Option<&SharedLogFile>,
+) {
     if let Some(log_file) = log_file {
         persist_log(log_file, &event);
     }
-    emit_log(app, event);
+    emit_log(events, event);
 }
 
 fn persist_log(log_file: &SharedLogFile, event: &FrpcLogEvent) {
@@ -459,8 +466,8 @@ fn persist_log(log_file: &SharedLogFile, event: &FrpcLogEvent) {
 }
 
 /// 发送退出事件
-fn emit_exit(app: &AppHandle, event: FrpcExitEvent) {
-    let _ = app.emit(EXIT_EVENT, event);
+fn emit_exit(events: &dyn RunnerEvents, event: FrpcExitEvent) {
+    events.exit(event);
 }
 
 #[cfg(test)]

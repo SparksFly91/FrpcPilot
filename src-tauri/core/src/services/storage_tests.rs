@@ -58,18 +58,22 @@ fn install_locations_cover_bundles_and_appimage() {
 
 #[test]
 fn fresh_install_and_exclusive_storage_lock() {
-    tauri::async_runtime::block_on(async {
-        let f = Fixture::new();
-        let paths = f.paths("new");
-        let (pool, lock) = initialize(&paths).await.unwrap();
-        assert!(paths.db().is_file());
-        assert!(paths.run().is_dir());
-        assert!(paths.logs().is_dir());
-        assert!(paths.versions().is_dir());
-        assert!(initialize(&paths).await.is_err());
-        pool.close().await;
-        drop(lock);
-        let (pool, _lock) = initialize(&paths).await.unwrap();
-        pool.close().await;
-    });
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let f = Fixture::new();
+            let paths = f.paths("new");
+            let (pool, lock) = initialize(&paths).await.unwrap();
+            assert!(paths.db().is_file());
+            assert!(paths.run().is_dir());
+            assert!(paths.logs().is_dir());
+            assert!(paths.versions().is_dir());
+            assert!(initialize(&paths).await.is_err());
+            pool.close().await;
+            drop(lock);
+            let (pool, _lock) = initialize(&paths).await.unwrap();
+            pool.close().await;
+        });
 }

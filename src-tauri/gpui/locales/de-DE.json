@@ -1,0 +1,21 @@
+{
+  "enabledTunnels": "Aktive Tunnel",
+  "selected": "Ausgewählt",
+  "select": "Auswählen",
+  "available": "Verfügbar",
+  "clientMissing": "Lokales frpc fehlt",
+  "enable": "Aktivieren",
+  "unpin": "Lösen",
+  "onlineVersions": "Online-Versionen",
+  "localPlatform": "Aktuelle Plattform",
+  "loading": "Versionen werden geladen…",
+  "on": "Ein",
+  "off": "Aus",
+  "none": "Keine",
+  "processing": "Wird verarbeitet…",
+  "deleteConfirm": "Diesen Eintrag löschen?",
+  "integerRequired": "Eine Ganzzahl ist erforderlich",
+  "previous": "Zurück",
+  "next": "Weiter",
+  "openRelease": "Vorschau-Release öffnen"
+}

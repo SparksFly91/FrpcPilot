@@ -1,6 +1,7 @@
 mod commands;
-mod models;
 mod services;
+
+pub use frpcpilot_core::models;
 
 use tauri::{Manager, RunEvent};
 use tauri_plugin_autostart::ManagerExt as _;
@@ -38,7 +39,7 @@ pub fn run() {
         }
     }
     let mut context = tauri::generate_context!();
-    context.config_mut().app.app_directories_override = Some(paths.overrides());
+    context.config_mut().app.app_directories_override = Some(storage::directory_overrides(&paths));
     // 在打开 WebView 前初始化数据目录，同时保留各平台的窗口配置。
     for window in &mut context.config_mut().app.windows {
         window.create = false;

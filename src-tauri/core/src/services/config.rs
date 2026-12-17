@@ -33,10 +33,7 @@ pub fn generate_frpc_config(server: &Server, tunnels: &[Tunnel]) -> String {
         "transport.protocol = {}\n",
         toml_str(&server.protocol)
     ));
-    out.push_str(&format!(
-        "transport.tls.enable = {}\n",
-        server.tls_enable
-    ));
+    out.push_str(&format!("transport.tls.enable = {}\n", server.tls_enable));
 
     // 隧道（代理）配置
     for tunnel in tunnels {

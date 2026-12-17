@@ -1,0 +1,21 @@
+{
+  "enabledTunnels": "有効なトンネル",
+  "selected": "選択済み",
+  "select": "選択",
+  "available": "利用可能",
+  "clientMissing": "ローカル frpc がありません",
+  "enable": "有効化",
+  "unpin": "固定解除",
+  "onlineVersions": "オンライン版",
+  "localPlatform": "現在の環境",
+  "loading": "バージョン取得中…",
+  "on": "オン",
+  "off": "オフ",
+  "none": "なし",
+  "processing": "処理中…",
+  "deleteConfirm": "この項目を削除しますか？",
+  "integerRequired": "整数を入力してください",
+  "previous": "前へ",
+  "next": "次へ",
+  "openRelease": "プレビューのリリースを開く"
+}

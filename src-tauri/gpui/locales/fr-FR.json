@@ -1,0 +1,21 @@
+{
+  "enabledTunnels": "Tunnels activés",
+  "selected": "Sélectionné",
+  "select": "Sélectionner",
+  "available": "Disponible",
+  "clientMissing": "frpc local manquant",
+  "enable": "Activer",
+  "unpin": "Désépingler",
+  "onlineVersions": "Versions en ligne",
+  "localPlatform": "Plateforme actuelle",
+  "loading": "Chargement des versions…",
+  "on": "Activé",
+  "off": "Désactivé",
+  "none": "Aucun",
+  "processing": "Traitement…",
+  "deleteConfirm": "Supprimer cet élément ?",
+  "integerRequired": "Un entier est requis",
+  "previous": "Précédent",
+  "next": "Suivant",
+  "openRelease": "Ouvrir la page de préversion"
+}

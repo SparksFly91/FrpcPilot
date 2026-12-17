@@ -1,0 +1,21 @@
+{
+  "enabledTunnels": "Enabled tunnels",
+  "selected": "Selected",
+  "select": "Select",
+  "available": "Available",
+  "clientMissing": "Local frpc missing",
+  "enable": "Enable",
+  "unpin": "Unpin",
+  "onlineVersions": "Online releases",
+  "localPlatform": "Current platform",
+  "loading": "Retrieving releases…",
+  "on": "On",
+  "off": "Off",
+  "none": "None",
+  "processing": "Working…",
+  "deleteConfirm": "Delete this record?",
+  "integerRequired": "An integer is required",
+  "previous": "Previous",
+  "next": "Next",
+  "openRelease": "Open preview release"
+}

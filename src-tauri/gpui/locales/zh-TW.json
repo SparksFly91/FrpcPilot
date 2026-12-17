@@ -1,0 +1,21 @@
+{
+  "enabledTunnels": "已啟用隧道",
+  "selected": "已選擇",
+  "select": "選擇",
+  "available": "可用",
+  "clientMissing": "缺少本機 frpc",
+  "enable": "啟用",
+  "unpin": "取消置頂",
+  "onlineVersions": "線上版本",
+  "localPlatform": "本機平台",
+  "loading": "正在取得版本…",
+  "on": "開啟",
+  "off": "關閉",
+  "none": "無",
+  "processing": "處理中…",
+  "deleteConfirm": "確定刪除此記錄？",
+  "integerRequired": "必須為整數",
+  "previous": "上一步",
+  "next": "下一步",
+  "openRelease": "開啟預覽發佈頁"
+}

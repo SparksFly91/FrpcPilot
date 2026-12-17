@@ -1,0 +1,21 @@
+{
+  "enabledTunnels": "Túneles activos",
+  "selected": "Seleccionado",
+  "select": "Seleccionar",
+  "available": "Disponible",
+  "clientMissing": "Falta frpc local",
+  "enable": "Activar",
+  "unpin": "Desanclar",
+  "onlineVersions": "Versiones en línea",
+  "localPlatform": "Plataforma actual",
+  "loading": "Obteniendo versiones…",
+  "on": "Activado",
+  "off": "Desactivado",
+  "none": "Ninguno",
+  "processing": "Procesando…",
+  "deleteConfirm": "¿Eliminar este registro?",
+  "integerRequired": "Se requiere un entero",
+  "previous": "Anterior",
+  "next": "Siguiente",
+  "openRelease": "Abrir la página de la versión preliminar"
+}

@@ -1,0 +1,21 @@
+{
+  "enabledTunnels": "已启用隧道",
+  "selected": "已选择",
+  "select": "选择",
+  "available": "可用",
+  "clientMissing": "缺少本机 frpc",
+  "enable": "启用",
+  "unpin": "取消置顶",
+  "onlineVersions": "在线版本",
+  "localPlatform": "本机平台",
+  "loading": "正在获取版本…",
+  "on": "开启",
+  "off": "关闭",
+  "none": "无",
+  "processing": "处理中…",
+  "deleteConfirm": "确认删除这条记录？",
+  "integerRequired": "必须为整数",
+  "previous": "上一步",
+  "next": "下一步",
+  "openRelease": "打开预览发布页"
+}
