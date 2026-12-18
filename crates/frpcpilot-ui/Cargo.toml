@@ -1,0 +1,25 @@
+[package]
+name = "frpcpilot-ui"
+version = "2.0.0"
+edition = "2024"
+description = "FrpcPilot GPUI 界面层"
+publish = false
+
+[dependencies]
+frpcpilot-core = { path = "../frpcpilot-core" }
+frpcpilot-platform = { path = "../frpcpilot-platform" }
+gpui-component = { workspace = true }
+gpui-kit = { workspace = true }
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
+image = { workspace = true }
+rust-i18n = { workspace = true }
+rust-embed = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[lints]
+workspace = true

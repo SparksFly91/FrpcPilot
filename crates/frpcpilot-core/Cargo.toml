@@ -1,0 +1,30 @@
+[package]
+name = "frpcpilot-core"
+version = "2.0.0"
+edition = "2024"
+description = "FrpcPilot 核心业务与基础设施（无 UI 依赖）"
+publish = false
+
+[dependencies]
+chrono = { workspace = true }
+futures-util = { workspace = true }
+parking_lot = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+sysinfo = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tempfile = { workspace = true }
+tar = { workspace = true }
+flate2 = { workspace = true }
+zip = { workspace = true }
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[lints]
+workspace = true
