@@ -4,6 +4,25 @@
 
 ---
 
+## v2.0.0（2026-12-19）
+
+### ✨ 新增功能
+
+- **原生桌面界面**：使用 Rust 和 GPUI Kit 重构仪表盘、服务器管理、隧道管理、Frp 下载和设置，保留 SQLite 本地存储和七种界面语言。
+- **frpc 管理**：支持在线下载和本地导入 frpc，管理已启用的服务器和隧道，并在仪表盘启动、停止和查看运行日志。
+
+### 🎨 优化
+
+- **系统图标**：使用 FrpcPilot 图标作为 macOS Dock、Windows 任务栏和 Linux 桌面启动器图标。
+- **设置导航**：「常规」「外观设置」「关于」三项文字左对齐。
+
+### 📦 安装与升级
+
+- **macOS Apple Silicon**：下载 DMG，将 `FrpcPilot.app` 拖到可写的应用程序目录后打开。当前安装包尚未做 Developer ID 签名和 Apple 公证。
+- **Windows x64**：解压便携 ZIP 后打开 `frpcpilot.exe`。
+- **Linux x64**：解压后运行 `frpcpilot`。可运行 `bash install-linux-launcher.sh` 注册桌面启动器。
+- **数据目录**：macOS 使用应用同级的 `FrpcPilot-data`，Windows 和 Linux 使用可执行文件所在目录。覆盖旧版前请备份原有数据。此版本通过 Release 页面手动下载安装包。
+
 ## v1.6.0（2026-11-11）
 
 ### ✨ 新增功能
