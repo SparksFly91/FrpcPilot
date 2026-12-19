@@ -16,7 +16,7 @@ cargo build --locked --release
 
 ## GitHub Actions
 
-推送到 `codex/gpui-kit-v2` 或向该分支提交 PR 会运行 [Build FrpcPilot GPUI](.github/workflows/build-gpui.yml)。构建完成后，可从运行页面的 **Artifacts** 下载 macOS Apple Silicon 应用包、Windows x64 便携 ZIP 和 Linux x64 压缩包。
+推送到 `codex/gpui-kit-v2` 或向该分支提交 PR 会运行 [Build FrpcPilot GPUI](.github/workflows/build-gpui.yml)。构建完成后，可从运行页面的 **Artifacts** 下载 macOS Apple Silicon DMG、Windows x64 便携 ZIP 和 Linux x64 压缩包。
 
 安装位置和 Linux 桌面启动器的用法见 [数据目录说明](docs/数据目录说明.md)。
 

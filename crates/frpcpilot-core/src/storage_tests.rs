@@ -75,3 +75,14 @@ async fn fresh_install_and_exclusive_storage_lock() {
     let storage = initialize(&paths).await.unwrap();
     storage.pool.close().await;
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn read_only_installation_prompts_to_move_the_app_in_finder() {
+    let message = data_directory_error(
+        Path::new("/Volumes/FrpcPilot/FrpcPilot-data/data"),
+        io::ErrorKind::ReadOnlyFilesystem.into(),
+    );
+    assert!(message.contains("Finder"));
+    assert!(message.contains("~/Applications"));
+}

@@ -5,7 +5,7 @@
 //! `logs/`、`cache/`、`tmp/`。
 
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -132,12 +132,8 @@ pub struct InitializedStorage {
 
 /// 创建目录、获取单实例文件锁并初始化数据库连接池。
 pub async fn initialize(paths: &StoragePaths) -> Result<InitializedStorage, String> {
-    fs::create_dir_all(paths.data()).map_err(|e| {
-        format!(
-            "无法创建数据目录 {}：{e}。请使用可写的安装目录。",
-            paths.data().display()
-        )
-    })?;
+    let data = paths.data();
+    fs::create_dir_all(&data).map_err(|error| data_directory_error(&data, error))?;
     let lock = StorageLock::acquire(&paths.lock_file())?;
     for dir in [
         paths.versions(),
@@ -156,6 +152,18 @@ pub async fn initialize(paths: &StoragePaths) -> Result<InitializedStorage, Stri
         pool,
         lock,
     })
+}
+
+fn data_directory_error(path: &Path, error: io::Error) -> String {
+    #[cfg(target_os = "macos")]
+    if error.kind() == io::ErrorKind::ReadOnlyFilesystem {
+        return "FrpcPilot 正在从只读位置运行。请退出应用，在 Finder 中将 FrpcPilot.app 拖到可写的应用程序目录（例如 ~/Applications），再双击安装后的应用。数据会保存在应用同级的 FrpcPilot-data 目录。".into();
+    }
+
+    format!(
+        "无法创建数据目录 {}：{error}。请使用可写的安装目录。",
+        path.display()
+    )
 }
 
 /// 原子写入 JSON 文件（先写临时文件并 fsync，再重命名替换）。
