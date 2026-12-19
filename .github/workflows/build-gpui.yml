@@ -53,14 +53,6 @@ jobs:
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-randr0-dev \
             libssl-dev libzstd-dev libvulkan-dev libgtk-3-dev libasound2-dev
 
-      - name: Check macOS Metal toolchain
-        if: runner.os == 'macOS'
-        run: |
-          if ! xcrun -sdk macosx metal --version; then
-            xcodebuild -downloadComponent MetalToolchain
-            xcrun -sdk macosx metal --version
-          fi
-
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.platform }}
@@ -88,7 +80,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           mkdir -p dist
-          tar -czf dist/FrpcPilot-linux-x64.tar.gz LICENSE -C target/release frpcpilot
+          tar -czf dist/FrpcPilot-linux-x64.tar.gz LICENSE \
+            -C "$GITHUB_WORKSPACE/target/release" frpcpilot \
+            -C "$GITHUB_WORKSPACE/assets/icons" icon.png \
+            -C "$GITHUB_WORKSPACE/scripts" install-linux-launcher.sh
 
       - uses: actions/upload-artifact@v4
         with:

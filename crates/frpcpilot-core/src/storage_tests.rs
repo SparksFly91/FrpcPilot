@@ -29,8 +29,12 @@ impl Drop for Fixture {
 }
 
 #[test]
-fn install_locations_cover_bundles_and_appimage() {
+fn install_locations_cover_desktop_packages() {
     let f = Fixture::new();
+    assert_eq!(
+        installation_root(&f.0.join("Windows/FrpcPilot/frpcpilot.exe"), None, false).unwrap(),
+        f.0.join("Windows/FrpcPilot")
+    );
     assert_eq!(
         installation_root(&f.0.join("pilot/frpcpilot"), None, false).unwrap(),
         f.0.join("pilot")

@@ -214,10 +214,12 @@ impl Render for SettingsView {
             .gap_1();
         for tab in Tab::ALL {
             let selected = self.tab == tab;
+            let label = t!(tab.key()).to_string();
             tabs = tabs.child(
                 Button::new(tab.key())
                     .w_full()
-                    .label(t!(tab.key()).to_string())
+                    .accessibility_label(label.clone())
+                    .child(div().w_full().text_left().truncate().child(label))
                     .when(selected, |button| button.primary())
                     .when(!selected, |button| button.ghost())
                     .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
