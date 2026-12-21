@@ -2,10 +2,10 @@ name: Build FrpcPilot GPUI
 
 on:
   push:
-    branches: [codex/gpui-kit-v2]
+    branches: [master]
     tags: ['v*']
   pull_request:
-    branches: [codex/gpui-kit-v2]
+    branches: [master]
 
 permissions:
   contents: read

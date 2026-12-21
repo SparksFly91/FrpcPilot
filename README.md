@@ -161,9 +161,9 @@ FrpcPilot/
 
 ### 📦 三平台构建与发布
 
-推送到 `codex/gpui-kit-v2` 或向该分支提交 PR 会触发三平台构建。构建产物可在对应 Actions 运行页面的 **Artifacts** 下载。[Build FrpcPilot GPUI](.github/workflows/build-gpui.yml)
+推送到 `master` 或向 `master` 提交 PR 会触发 Windows x64、macOS Apple Silicon 和 Linux x64 构建。构建产物可在对应 Actions 运行页面的 **Artifacts** 下载。[Build FrpcPilot GPUI](.github/workflows/build-gpui.yml)
 
-发布时，在更新日志中添加与 `Cargo.toml` 一致的 `## vX.Y.Z（日期）` 小节，再推送对应标签。三个平台全部构建成功后，工作流会提取该小节作为发行说明，并上传安装包。[更新日志](docs/CHANGELOG.md) · [GitHub Releases](https://github.com/SparksFly91/FrpcPilot/releases)
+推送 `v*` 标签时，工作流会在三个平台全部构建成功后自动发布。发布前，请在更新日志中添加与 `Cargo.toml` 版本一致的 `## vX.Y.Z（日期）` 小节。工作流会提取该小节作为发行说明，并上传安装包。[更新日志](docs/CHANGELOG.md) · [GitHub Releases](https://github.com/SparksFly91/FrpcPilot/releases)
 
 Tauri v1 的自动更新沿用原有的 `Latest` 发行渠道。
 

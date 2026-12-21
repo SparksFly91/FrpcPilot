@@ -4,6 +4,13 @@
 
 ---
 
+## 未发布
+
+### 工程
+
+- 推送到 `master` 或向 `master` 提交 PR 时，GitHub Actions 会构建 Windows x64、macOS Apple Silicon 和 Linux x64 安装包。
+- 推送 `v*` 标签时，三个平台全部构建成功后，工作流会从 CHANGELOG 提取对应版本的说明并发布到 GitHub Releases。
+
 ## v2.0.3（2026-12-21）
 
 ### 新增功能
