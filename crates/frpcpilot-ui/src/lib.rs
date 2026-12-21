@@ -15,6 +15,7 @@ pub mod services;
 mod settings;
 pub mod theme;
 mod tunnels;
+mod wallpaper;
 mod window_close;
 
 pub use services::Services;

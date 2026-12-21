@@ -1,7 +1,10 @@
 //! 最小应用外壳：标题栏 + 左侧导航 + 主内容区。
 //!
 
+use frpcpilot_core::prefs::keys;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, StyledExt as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -9,11 +12,13 @@ use rust_i18n::t;
 
 use crate::dashboard::DashboardView;
 use crate::downloads::DownloadsView;
+use crate::i18n;
 use crate::onboarding;
 use crate::servers::ServersView;
-use crate::settings::SettingsView;
-use crate::theme;
+use crate::settings::{SettingsView, UpdateCheck, open_repository, persist, select_theme};
+use crate::theme::{self, ThemeMode};
 use crate::tunnels::TunnelsView;
+use crate::wallpaper;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NavPage {
@@ -71,19 +76,22 @@ pub struct AppRoot {
     tunnels: Option<Entity<TunnelsView>>,
     downloads: Option<Entity<DownloadsView>>,
     settings: Option<Entity<SettingsView>>,
+    updates: Entity<UpdateCheck>,
 }
 
 impl AppRoot {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let servers = cx.new(|cx| ServersView::new(window, cx));
         let dashboard = cx.new(|cx| DashboardView::new(window, cx));
+        let updates = cx.new(|_| UpdateCheck::default());
+        cx.observe(&updates, |_, _, cx| cx.notify()).detach();
         crate::window_close::install(window, cx);
         window
             .observe_window_appearance(|_, cx| {
                 if cx
                     .global::<crate::Services>()
                     .preferences
-                    .get(frpcpilot_core::prefs::keys::THEME)
+                    .get(keys::THEME)
                     .as_deref()
                     == Some("system")
                 {
@@ -98,6 +106,7 @@ impl AppRoot {
             tunnels: None,
             downloads: None,
             settings: None,
+            updates,
         }
     }
 
@@ -119,9 +128,10 @@ impl AppRoot {
             }
             NavPage::Settings => {
                 let owner = cx.entity().downgrade();
-                let settings = self
-                    .settings
-                    .get_or_insert_with(|| cx.new(|cx| SettingsView::new(owner, window, cx)));
+                let updates = self.updates.clone();
+                let settings = self.settings.get_or_insert_with(|| {
+                    cx.new(|cx| SettingsView::new(owner, updates, window, cx))
+                });
                 settings.update(cx, |view, cx| view.entered(window, cx));
             }
             _ => {}
@@ -135,13 +145,115 @@ impl AppRoot {
         onboarding::replay(cx.entity().downgrade(), window, cx);
     }
 
-    pub(crate) fn language_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(downloads) = &self.downloads {
-            downloads.update(cx, |page, cx| page.language_changed(window, cx));
+    pub(crate) fn select_language(
+        &mut self,
+        locale: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if persist(window, cx, keys::LANGUAGE, locale.into()) {
+            i18n::set_locale(locale);
+            if let Some(downloads) = &self.downloads {
+                downloads.update(cx, |page, cx| page.language_changed(window, cx));
+            }
+            crate::window_close::language_changed(cx);
+            cx.refresh_windows();
         }
-        crate::window_close::language_changed(cx);
-        cx.notify();
+        if let Some(settings) = &self.settings {
+            let current = i18n::normalize(&i18n::current_locale());
+            settings.update(cx, |settings, cx| {
+                settings.sync_language(current, window, cx)
+            });
+        }
     }
+
+    fn title_bar_actions(&self, cx: &mut Context<Self>) -> Div {
+        let root = cx.entity().downgrade();
+        let language = title_bar_button(
+            "titlebar.language",
+            "titlebar.language",
+            IconName::Languages,
+        )
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let current = i18n::normalize(&i18n::current_locale());
+            i18n::locale_options()
+                .into_iter()
+                .fold(menu, |menu, (locale, label)| {
+                    let root = root.clone();
+                    menu.item(
+                        PopupMenuItem::new(label)
+                            .checked(current == locale)
+                            .on_click(move |_, window, cx| {
+                                let _ = root.update(cx, |root, cx| {
+                                    root.select_language(locale, window, cx)
+                                });
+                            }),
+                    )
+                })
+        });
+        let (theme, theme_hint) = if cx.theme().mode.is_dark() {
+            (ThemeMode::Light, "titlebar.lightMode")
+        } else {
+            (ThemeMode::Dark, "titlebar.darkMode")
+        };
+        let update = self.updates.read(cx);
+        let checking = update.checking;
+        let has_update = update.has_update();
+        let updates = self.updates.clone();
+
+        h_flex()
+            // Keep the shortcut hitboxes outside the caption's native drag hit test.
+            .occlude()
+            .gap_1()
+            .pr_2()
+            .child(language)
+            .child(
+                title_bar_button("titlebar.theme", theme_hint, IconName::Lightbulb)
+                    .on_click(move |_, window, cx| select_theme(theme, window, cx)),
+            )
+            .child(
+                div()
+                    .relative()
+                    .child(
+                        title_bar_button(
+                            "titlebar.checkUpdate",
+                            "titlebar.checkUpdate",
+                            IconName::CloudSync,
+                        )
+                        .loading(checking)
+                        .on_click(move |_, window, cx| {
+                            updates.update(cx, |update, cx| update.check(true, window, cx));
+                        }),
+                    )
+                    .when(has_update, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .right_0()
+                                .size(px(6.))
+                                .rounded_full()
+                                .bg(cx.theme().danger),
+                        )
+                    }),
+            )
+            .child(
+                title_bar_button("titlebar.github", "titlebar.github", IconName::Github)
+                    .on_click(|_, window, cx| open_repository(window, cx)),
+            )
+    }
+}
+
+fn title_bar_button(id: &'static str, hint: &'static str, icon: IconName) -> Button {
+    let label = t!(hint).to_string();
+    Button::new(id)
+        .ghost()
+        .w(px(28.))
+        .h(px(28.))
+        .p_0()
+        .icon(icon)
+        .tooltip(label.clone())
+        .accessibility_label(label)
 }
 
 impl Render for AppRoot {
@@ -240,6 +352,7 @@ impl Render for AppRoot {
 
         let appearance = cx.global::<theme::Appearance>();
         let image = appearance.image(appearance.background);
+        let has_wallpaper = image.is_some();
         div()
             .relative()
             .size_full()
@@ -248,24 +361,19 @@ impl Render for AppRoot {
             .flex()
             .flex_col()
             .when_some(image, |root, source| {
-                root.child(
-                    img(source)
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .object_fit(ObjectFit::Cover),
-                )
-                .child(div().absolute().inset_0().bg(theme::overlay_color(cx)))
+                root.child(wallpaper::layer(source, cx))
             })
             .child(
                 TitleBar::new()
+                    .when(has_wallpaper, |bar| bar.bg(wallpaper::title_bar_fill(cx)))
                     .on_close_window(|_, window, cx| crate::window_close::request(window, cx))
                     .child(
                         div()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(t!("app.name").to_string()),
-                    ),
+                    )
+                    .child(self.title_bar_actions(cx)),
             )
             .child(
                 h_flex()

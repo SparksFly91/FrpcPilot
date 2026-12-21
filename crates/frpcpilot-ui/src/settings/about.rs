@@ -19,13 +19,14 @@ use crate::services::Services;
 use crate::theme;
 
 const REPO: &str = "https://github.com/SparksFly91/FrpcPilot";
-const RELEASES: &str = "https://github.com/SparksFly91/FrpcPilot/releases";
 const EMAIL: &str = "wu434425608@163.com";
 
 impl SettingsView {
     pub(super) fn about(&self, cx: &mut Context<Self>) -> Div {
         let current = cx.global::<Services>().version;
-        let available = self.available.is_some();
+        let update = self.updates.read(cx);
+        let available = update.has_update();
+        let checking = update.checking;
         let mut flow = v_flex().gap_3();
         for step in 1..=4 {
             flow = flow.child(
@@ -103,11 +104,13 @@ impl SettingsView {
                                     Button::new("about-check-update")
                                         .primary()
                                         .label(t!("about.checkUpdate").to_string())
-                                        .disabled(self.checking)
-                                        .loading(self.checking)
+                                        .disabled(checking)
+                                        .loading(checking)
                                         .on_click(cx.listener(
                                             |view, _: &ClickEvent, window, cx| {
-                                                view.check_update(true, window, cx)
+                                                view.updates.update(cx, |update, cx| {
+                                                    update.check(true, window, cx);
+                                                });
                                             },
                                         )),
                                 ),
@@ -134,9 +137,7 @@ impl SettingsView {
                     .child(
                         Button::new("about-repository")
                             .label(t!("about.openRepo").to_string())
-                            .on_click(|_, window, cx| {
-                                open_link(REPO, window, cx);
-                            }),
+                            .on_click(|_, window, cx| open_repository(window, cx)),
                     ),
             )
             .child(
@@ -206,13 +207,27 @@ impl SettingsView {
                     ),
             )
     }
+}
 
-    pub(super) fn check_update(
-        &mut self,
-        manual: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+#[derive(Default)]
+pub(crate) struct UpdateCheck {
+    pub(crate) checking: bool,
+    checked_silently: bool,
+    available: Option<updater::LatestRelease>,
+}
+
+impl UpdateCheck {
+    pub(crate) fn has_update(&self) -> bool {
+        self.available.is_some()
+    }
+
+    pub(super) fn check_once(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.checked_silently {
+            self.check(false, window, cx);
+        }
+    }
+
+    pub(crate) fn check(&mut self, manual: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.checking {
             return;
         }
@@ -277,6 +292,7 @@ impl SettingsView {
         let current = cx.global::<Services>().version;
         window.open_dialog(cx, move |dialog, _, cx| {
             let latest = update.version.clone();
+            let release_url = update.url.clone();
             let owner = view.clone();
             let mut body = v_flex()
                 .gap_3()
@@ -339,7 +355,7 @@ impl SettingsView {
                             Button::new("settings-open-release")
                                 .primary()
                                 .label(t!("settings.about.openReleases").to_string())
-                                .on_click(|_, window, cx| open_link(RELEASES, window, cx)),
+                                .on_click(move |_, window, cx| open_link(&release_url, window, cx)),
                         ),
                 )
         });
@@ -360,4 +376,8 @@ fn open_link(url: &str, window: &mut Window, cx: &mut App) {
     if let Err(error) = dialogs::open_url(url) {
         notify(window, cx, error, NotificationType::Error);
     }
+}
+
+pub(crate) fn open_repository(window: &mut Window, cx: &mut App) {
+    open_link(REPO, window, cx);
 }

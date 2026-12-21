@@ -9,7 +9,6 @@ publish = false
 frpcpilot-core = { path = "../frpcpilot-core" }
 semver = "1"
 auto-launch = { workspace = true }
-minisign-verify = { workspace = true }
 open = { workspace = true }
 rfd = { workspace = true }
 serde = { workspace = true }

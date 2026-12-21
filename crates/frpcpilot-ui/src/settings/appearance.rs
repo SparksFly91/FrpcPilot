@@ -7,11 +7,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rust_i18n::t;
 
-use super::{SettingsView, description, persist, section};
+use super::{SettingsView, description, persist, section, select_theme};
 use crate::assets::BACKGROUNDS;
 use crate::page_controls::notify;
 use crate::services::Services;
 use crate::theme::{self, Appearance, BackgroundChoice, ThemeMode};
+use crate::wallpaper;
 
 impl SettingsView {
     pub(super) fn appearance(&self, cx: &mut Context<Self>) -> Div {
@@ -38,9 +39,7 @@ impl SettingsView {
                     .label(t!(key).to_string())
                     .when(value == mode, |button| button.primary())
                     .on_click(move |_, window, cx| {
-                        if persist(window, cx, keys::THEME, value.as_str().into()) {
-                            theme::apply(cx, value);
-                        }
+                        select_theme(value, window, cx);
                     }),
             );
         }
@@ -106,24 +105,17 @@ impl SettingsView {
                             .h(px(110.))
                             .rounded_lg()
                             .overflow_hidden()
+                            .bg(cx.theme().background)
                             .when_some(preview, |preview, source| {
-                                preview.child(
-                                    img(source)
-                                        .absolute()
-                                        .inset_0()
-                                        .size_full()
-                                        .object_fit(ObjectFit::Cover),
-                                )
+                                preview.child(wallpaper::layer(source, cx))
                             })
-                            .child(div().absolute().inset_0().bg(theme::overlay_color(cx)))
                             .child(
-                                div()
+                                h_flex()
                                     .relative()
-                                    .m_3()
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(cx.theme().background)
+                                    .w_full()
+                                    .h(wallpaper::TITLE_BAR_HEIGHT)
+                                    .px_3()
+                                    .bg(wallpaper::title_bar_fill(cx))
                                     .text_sm()
                                     .child(
                                         t!("settings.appearance.backgroundOverlayPreview")
@@ -216,9 +208,12 @@ impl SettingsView {
                     view.importing = false;
                     match result {
                         Ok(Some(image)) => {
-                            cx.update_global::<Appearance, _>(|appearance, _| {
-                                appearance.custom_image = Some(image)
+                            let previous = cx.update_global::<Appearance, _>(|appearance, _| {
+                                appearance.custom_image.replace(image)
                             });
+                            if let Some(previous) = previous {
+                                wallpaper::release_custom_image(previous, window, cx);
+                            }
                             select_background(BackgroundChoice::Custom, window, cx);
                         }
                         Ok(None) => {}

@@ -14,7 +14,7 @@ use rust_i18n::t;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-use crate::{page_controls::notify, services::Services, theme};
+use crate::{page_controls::notify, services::Services};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Choice {
@@ -240,11 +240,10 @@ pub(crate) fn request(window: &mut Window, cx: &mut App) {
         choice: if has_tray { choice } else { Choice::Exit },
         behavior: Behavior::Ask,
     });
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, _, _| {
         dialog
             .title(t!("closeDialog.title").to_string())
             .w(px(480.))
-            .bg(theme::dialog_fill(cx))
             .on_close(|_, _, cx| clear_confirmation(cx))
             .child(form.clone())
     });

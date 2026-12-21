@@ -63,7 +63,6 @@ crossbeam-channel = "0.5"
 tar = "0.4"
 flate2 = "1"
 zip = { version = "4", default-features = false, features = ["deflate"] }
-minisign-verify = "0.2"
 image = { version = "0.25", default-features = false, features = ["webp", "png"] }
 tempfile = "3"
 

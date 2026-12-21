@@ -251,6 +251,7 @@ pub fn apply(cx: &mut App, mode: ThemeMode) {
     Theme::update(cx, |theme| {
         theme.radius = px(12.);
         theme.radius_lg = px(16.);
+        theme.notification.placement = Anchor::TopCenter;
     });
 }
 

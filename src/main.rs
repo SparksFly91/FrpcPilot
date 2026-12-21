@@ -1,5 +1,7 @@
 //! FrpcPilot v2 入口：组装核心层基础设施并启动 GPUI。
 
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::process::ExitCode;
 
 use std::sync::Arc;

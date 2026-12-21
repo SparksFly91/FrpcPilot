@@ -12,8 +12,11 @@ use rust_embed::RustEmbed;
 pub struct AppAssets;
 
 icon_assets!(
-    NavigationAndServerIcons,
-    [Server, Waypoints, Download, Pencil, Trash, Activity]
+    FrpcPilotIcons,
+    [
+        Server, Waypoints, Download, Pencil, Trash, Activity, Languages, Lightbulb, CloudSync,
+        Github
+    ]
 );
 
 impl AssetSource for AppAssets {
@@ -21,7 +24,7 @@ impl AssetSource for AppAssets {
         if let Some(file) = <Self as RustEmbed>::get(path) {
             return Ok(Some(file.data));
         }
-        if let Some(icon) = NavigationAndServerIcons.load(path)? {
+        if let Some(icon) = FrpcPilotIcons.load(path)? {
             return Ok(Some(icon));
         }
         // 回退到 GPUI Kit 内置图标；未找到返回 None 而不是错误。
@@ -34,7 +37,7 @@ impl AssetSource for AppAssets {
             .filter_map(|name| name.starts_with(path).then(|| name.into_owned().into()))
             .collect();
         let kit = KitAssets::new("");
-        for item in NavigationAndServerIcons
+        for item in FrpcPilotIcons
             .list(path)?
             .into_iter()
             .chain(kit.list(path)?)

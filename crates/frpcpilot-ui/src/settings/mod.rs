@@ -13,13 +13,14 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use frpcpilot_core::prefs::keys;
-use frpcpilot_platform::updater::LatestRelease;
+
+pub(crate) use about::{UpdateCheck, open_repository};
 
 use crate::app::AppRoot;
 use crate::i18n;
 use crate::page_controls::{Choice, ChoiceState, choices, notify, panel};
 use crate::services::Services;
-use crate::theme::Appearance;
+use crate::theme::{self, Appearance, ThemeMode};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -85,14 +86,13 @@ pub(crate) struct SettingsView {
     autostart_busy: bool,
     autostart_error: Option<String>,
     importing: bool,
-    checking: bool,
-    checked_silently: bool,
-    available: Option<LatestRelease>,
+    updates: Entity<UpdateCheck>,
 }
 
 impl SettingsView {
     pub(crate) fn new(
         owner: WeakEntity<AppRoot>,
+        updates: Entity<UpdateCheck>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -122,24 +122,17 @@ impl SettingsView {
         let mut subscriptions = vec![cx.subscribe_in(
             &language,
             window,
-            |view, select, event: &SelectEvent<_>, window, cx| {
-                if let SelectEvent::Confirm(Some(locale)) = event {
-                    if !persist(window, cx, keys::LANGUAGE, (*locale).to_string()) {
-                        let current = i18n::normalize(&i18n::current_locale());
-                        select.update(cx, |state: &mut ChoiceState, cx| {
-                            state.set_selected_value(&current, window, cx)
-                        });
-                        return;
-                    }
-                    i18n::set_locale(locale);
-                    let _ = view
-                        .owner
-                        .update(cx, |owner, cx| owner.language_changed(window, cx));
-                    cx.refresh_windows();
-                    cx.notify();
+            |view, _, event: &SelectEvent<_>, window, cx| {
+                if let SelectEvent::Confirm(Some(locale)) = *event {
+                    let owner = view.owner.clone();
+                    window.defer(cx, move |window, cx| {
+                        let _ =
+                            owner.update(cx, |owner, cx| owner.select_language(locale, window, cx));
+                    });
                 }
             },
         )];
+        subscriptions.push(cx.observe(&updates, |_, _, cx| cx.notify()));
         for (field, state) in [
             (Transparency::Card, &card),
             (Transparency::Modal, &modal),
@@ -187,18 +180,24 @@ impl SettingsView {
             autostart_busy: false,
             autostart_error: None,
             importing: false,
-            checking: false,
-            checked_silently: false,
-            available: None,
+            updates,
         }
     }
 
     pub(crate) fn entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.tab {
             Tab::General => self.load_autostart(None, window, cx),
-            Tab::About if !self.checked_silently => self.check_update(false, window, cx),
+            Tab::About => self
+                .updates
+                .update(cx, |update, cx| update.check_once(window, cx)),
             _ => {}
         }
+    }
+
+    pub(crate) fn sync_language(&self, locale: &'static str, window: &mut Window, cx: &mut App) {
+        self.language.update(cx, |state, cx| {
+            state.set_selected_value(&locale, window, cx);
+        });
     }
 }
 
@@ -260,6 +259,12 @@ pub(crate) fn persist(window: &mut Window, cx: &mut App, key: &'static str, valu
         return false;
     }
     true
+}
+
+pub(crate) fn select_theme(mode: ThemeMode, window: &mut Window, cx: &mut App) {
+    if persist(window, cx, keys::THEME, mode.as_str().into()) {
+        theme::apply(cx, mode);
+    }
 }
 
 fn section(title: &str, cx: &App) -> Div {
