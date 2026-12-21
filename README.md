@@ -36,7 +36,23 @@
 
 ## 🖼️ 界面预览
 
-GPUI v2 的仪表盘把数量统计、系统信息和资源占用分为三张卡片。侧边栏可折叠，展开和折叠状态下均可查看 CPU、内存与 frpc 运行状态。
+以下为 **GPUI v2.0.3** 在 Windows 上的界面，使用演示数据。
+
+| 仪表盘 | 服务器 |
+| --- | --- |
+| ![GPUI v2.0.3 仪表盘](docs/snipastes/gpui-v2.0.3/dashboard.webp) | ![GPUI v2.0.3 服务器](docs/snipastes/gpui-v2.0.3/servers.webp) |
+
+| 隧道列表 | Frp 下载 |
+| --- | --- |
+| ![GPUI v2.0.3 隧道列表](docs/snipastes/gpui-v2.0.3/tunnels.webp) | ![GPUI v2.0.3 Frp 下载](docs/snipastes/gpui-v2.0.3/downloads.webp) |
+
+| 设置 · 常规 | 设置 · 外观 |
+| --- | --- |
+| ![GPUI v2.0.3 常规设置](docs/snipastes/gpui-v2.0.3/settings-general.webp) | ![GPUI v2.0.3 外观设置](docs/snipastes/gpui-v2.0.3/settings-appearance.webp) |
+
+<p align="center">
+  <img src="docs/snipastes/gpui-v2.0.3/about.webp" alt="GPUI v2.0.3 关于页面" width="49%" />
+</p>
 
 <details>
 <summary>查看 Tauri v1 历史界面</summary>
