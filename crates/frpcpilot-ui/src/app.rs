@@ -277,7 +277,7 @@ fn title_bar_button(id: &'static str, hint: &'static str, icon: IconName) -> But
 }
 
 impl Render for AppRoot {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = theme::tokens(cx);
         let background = cx.theme().background;
         let foreground = cx.theme().foreground;
@@ -348,7 +348,7 @@ impl Render for AppRoot {
                     .px_3()
                     .pt_4()
                     .pb_3()
-                    .child(self.sidebar(cx))
+                    .child(self.sidebar(window, cx))
                     .child(div().flex_1().min_w_0().h_full().child(main)),
             )
     }
