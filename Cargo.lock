@@ -1900,7 +1900,7 @@ dependencies = [
 
 [[package]]
 name = "frpcpilot"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "embed-resource",
  "frpcpilot-core",
@@ -1913,7 +1913,7 @@ dependencies = [
 
 [[package]]
 name = "frpcpilot-core"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "chrono",
  "flate2",
@@ -1936,7 +1936,7 @@ dependencies = [
 
 [[package]]
 name = "frpcpilot-platform"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "auto-launch",
  "frpcpilot-core",
@@ -1950,7 +1950,7 @@ dependencies = [
 
 [[package]]
 name = "frpcpilot-ui"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "frpcpilot-core",
  "frpcpilot-platform",

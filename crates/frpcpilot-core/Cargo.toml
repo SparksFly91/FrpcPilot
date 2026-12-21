@@ -1,6 +1,6 @@
 [package]
 name = "frpcpilot-core"
-version = "2.0.0"
+version = "2.0.1"
 edition = "2024"
 description = "FrpcPilot 核心业务与基础设施（无 UI 依赖）"
 publish = false
