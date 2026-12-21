@@ -103,6 +103,10 @@ impl AppRoot {
             == Some("true");
         let updates = cx.new(|_| UpdateCheck::default());
         cx.observe(&updates, |_, _, cx| cx.notify()).detach();
+        let startup_updates = updates.downgrade();
+        window.defer(cx, move |window, cx| {
+            let _ = startup_updates.update(cx, |update, cx| update.check_once(window, cx));
+        });
         crate::window_close::install(window, cx);
         window
             .observe_window_appearance(|_, cx| {

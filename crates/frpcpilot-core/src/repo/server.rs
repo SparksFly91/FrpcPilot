@@ -3,8 +3,6 @@
 //! 校验文案、SQL 语义、状态码与启用互斥规则与 v1 保持一致；
 //! 函数返回 `ApiResponse`，由 UI 统一解包并提示。
 
-use std::path::{Path, PathBuf};
-
 use sqlx::SqlitePool;
 
 use super::current_platform;
@@ -53,18 +51,22 @@ async fn fetch_all(pool: &SqlitePool) -> Result<Vec<Server>, sqlx::Error> {
         " FROM servers ORDER BY pinned DESC, sort ASC, id ASC"
     ))
     .fetch_all(pool)
-    .await
+    .await?
+    .into_iter()
+    .map(|server| crate::server_token::decrypt(pool, server))
+    .collect()
 }
 
 async fn fetch_by_id(pool: &SqlitePool, id: i64) -> Result<Server, sqlx::Error> {
-    sqlx::query_as::<_, Server>(concat!(
+    let server = sqlx::query_as::<_, Server>(concat!(
         "SELECT ",
         "id, name, addr, port, token, protocol, tls_enable, remark, sort, pinned, enabled, created_at, updated_at",
         " FROM servers WHERE id = ?"
     ))
         .bind(id)
-        .fetch_one(pool)
-        .await
+    .fetch_one(pool)
+    .await?;
+    crate::server_token::decrypt(pool, server)
 }
 
 /// 取消其它服务器的启用状态（启用互斥）
@@ -110,7 +112,7 @@ async fn insert_server(pool: &SqlitePool, payload: &ServerPayload) -> Result<Ser
     .bind(payload.name.trim())
     .bind(payload.addr.trim())
     .bind(payload.port)
-    .bind(clean(&payload.token))
+    .bind(crate::server_token::encrypt(pool, clean(&payload.token))?)
     .bind(normalize_protocol(&payload.protocol))
     .bind(payload.tls_enable)
     .bind(clean(&payload.remark))
@@ -161,7 +163,7 @@ async fn update_server_row(
     .bind(payload.name.trim())
     .bind(payload.addr.trim())
     .bind(payload.port)
-    .bind(clean(&payload.token))
+    .bind(crate::server_token::encrypt(pool, clean(&payload.token))?)
     .bind(normalize_protocol(&payload.protocol))
     .bind(payload.tls_enable)
     .bind(clean(&payload.remark))
@@ -259,7 +261,7 @@ pub async fn set_server_pinned(pool: &SqlitePool, id: i64, pinned: bool) -> ApiR
 pub async fn test_server(
     pool: &SqlitePool,
     probe: &ServerProbe,
-    run_dir: PathBuf,
+    paths: crate::StoragePaths,
     id: i64,
     download_id: Option<i64>,
 ) -> ApiResponse<ServerTestResult> {
@@ -285,10 +287,13 @@ pub async fn test_server(
         .into_iter()
         .find_map(|(version, path, client_os, client_arch)| {
             let path = path.filter(|path| !path.trim().is_empty())?;
-            (client_os == os && client_arch == arch && Path::new(&path).is_file())
-                .then_some(ProbeClient { version, path })
+            let path = paths.resolve_path(&path)?;
+            (client_os == os && client_arch == arch && path.is_file()).then(|| ProbeClient {
+                version,
+                path: path.to_string_lossy().into_owned(),
+            })
         });
-    match probe.test(server, client, run_dir).await {
+    match probe.test(server, client, paths.run()).await {
         Ok(result) => ApiResponse::success(result),
         Err(error) => ApiResponse::error(500, &error),
     }
@@ -360,6 +365,13 @@ mod tests {
         assert_eq!(server.token.as_deref(), Some("secret"));
         assert_eq!(server.protocol, "quic");
         assert_eq!(server.remark.as_deref(), Some("note"));
+        let stored: String = sqlx::query_scalar("SELECT token FROM servers WHERE id = ?")
+            .bind(server.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(stored.starts_with("enc:v1:"));
+        assert_ne!(stored, "secret");
 
         // 非法协议回退为 tcp；空字符串清洗为 None
         let mut fallback = payload("fallback", "host", 7000);
@@ -480,14 +492,15 @@ mod tests {
     async fn test_server_reports_missing_server_and_client_unavailable() {
         let (pool, dir) = test_pool().await;
         let probe = ServerProbe::default();
-        let resp = test_server(&pool, &probe, dir.path().to_path_buf(), 999, None).await;
+        let paths = crate::StoragePaths::from_root(dir.path());
+        let resp = test_server(&pool, &probe, paths.clone(), 999, None).await;
         assert_eq!(resp.code, 404);
         assert_eq!(resp.msg, "服务器不存在");
 
         let mut data = payload("srv", "127.0.0.1", 7000);
         data.protocol = "quic".into();
         let id = create_server(&pool, &data).await.data.unwrap().id;
-        let resp = test_server(&pool, &probe, dir.path().to_path_buf(), id, None).await;
+        let resp = test_server(&pool, &probe, paths, id, None).await;
         assert!(resp.success, "{}", resp.msg);
         let result = resp.data.unwrap();
         assert_eq!(result.server_id, id);

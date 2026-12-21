@@ -12,6 +12,7 @@ pub mod probe;
 pub mod repo;
 pub mod runner;
 pub mod runtime;
+mod server_token;
 pub mod storage;
 pub mod system;
 

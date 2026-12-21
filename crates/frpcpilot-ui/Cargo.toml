@@ -1,6 +1,6 @@
 [package]
 name = "frpcpilot-ui"
-version = "2.0.2"
+version = "2.0.3"
 edition = "2024"
 description = "FrpcPilot GPUI 界面层"
 publish = false

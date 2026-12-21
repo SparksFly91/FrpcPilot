@@ -2559,6 +2559,14 @@ _version: 2
   "de-DE": "Jetzt aktualisieren"
   "fr-FR": "Mettre à jour"
   "es-ES": "Actualizar ahora"
+"update.restartToInstall":
+  "zh-CN": "重启并更新"
+  "zh-TW": "重新啟動並更新"
+  "en-US": "Restart and update"
+  "ja-JP": "再起動して更新"
+  "de-DE": "Neustarten und aktualisieren"
+  "fr-FR": "Redémarrer et mettre à jour"
+  "es-ES": "Reiniciar y actualizar"
 "update.desktopOnly":
   "zh-CN": "开发模式下无法检查更新，请在桌面应用中使用～"
   "zh-TW": "開發模式無法檢查更新，請使用桌面應用程式。"

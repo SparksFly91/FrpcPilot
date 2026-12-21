@@ -138,12 +138,28 @@ pub async fn fetch(http: &HttpClient) -> Result<Vec<ReleaseAsset>> {
         .collect())
 }
 
-pub async fn installed(pool: &SqlitePool) -> Result<Vec<FrpDownload>> {
-    Ok(
-        sqlx::query_as("SELECT * FROM frp_downloads ORDER BY created_at DESC, id DESC")
-            .fetch_all(pool)
-            .await?,
-    )
+pub async fn installed(pool: &SqlitePool, paths: &StoragePaths) -> Result<Vec<FrpDownload>> {
+    let rows = sqlx::query_as("SELECT * FROM frp_downloads ORDER BY created_at DESC, id DESC")
+        .fetch_all(pool)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| resolve_paths(paths, row))
+        .collect())
+}
+
+fn resolve_paths(paths: &StoragePaths, mut row: FrpDownload) -> FrpDownload {
+    for field in [
+        &mut row.archive_path,
+        &mut row.frpc_path,
+        &mut row.frps_path,
+    ] {
+        *field = field
+            .as_deref()
+            .and_then(|value| paths.resolve_path(value))
+            .map(|path| path.to_string_lossy().into_owned());
+    }
+    row
 }
 
 fn executables(os: &str) -> (&'static str, &'static str) {
@@ -241,7 +257,7 @@ pub async fn download(
             source: "download",
             size: size as i64,
         };
-        return publish(pool, stage, &directory, info).await;
+        return publish(pool, paths, stage, &directory, info).await;
     }
     Err(last_error.unwrap_or_else(|| CoreError::Message("没有可用的下载地址".into())))
 }
@@ -362,6 +378,7 @@ pub async fn import(
     .map_err(|error| CoreError::Message(error.to_string()))??;
     publish(
         pool,
+        paths,
         stage,
         &directory,
         InstallInfo {
@@ -389,6 +406,7 @@ struct InstallInfo<'a> {
 
 async fn publish(
     pool: &SqlitePool,
+    paths: &StoragePaths,
     stage: TempDir,
     directory: &Path,
     info: InstallInfo<'_>,
@@ -400,14 +418,23 @@ async fn publish(
         .join(frps)
         .is_file()
         .then(|| directory.join(frps));
+    let archive = archive
+        .as_deref()
+        .map(|path| paths.relative_path(path))
+        .transpose()?;
+    let client = paths.relative_path(&directory.join(frpc))?;
+    let server = server
+        .as_deref()
+        .map(|path| paths.relative_path(path))
+        .transpose()?;
     fs::rename(stage.path(), directory)?;
     let result = sqlx::query_as(
         "INSERT INTO frp_downloads (version, os, arch, platform, file_name, archive_path, frpc_path, frps_path, file_size, source)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *"
     ).bind(info.version).bind(info.os).bind(info.arch).bind(info.platform).bind(info.file_name)
-        .bind(archive.as_deref().map(Path::to_string_lossy).as_deref())
-        .bind(directory.join(frpc).to_string_lossy().as_ref())
-        .bind(server.as_deref().map(Path::to_string_lossy).as_deref())
+        .bind(archive)
+        .bind(client)
+        .bind(server)
         .bind(info.size).bind(info.source).fetch_one(pool).await;
     if result.is_err() {
         for name in [frpc, frps, info.file_name] {
@@ -415,14 +442,15 @@ async fn publish(
         }
         let _ = fs::remove_dir(directory);
     }
-    Ok(result?)
+    Ok(resolve_paths(paths, result?))
 }
 
 pub async fn delete(pool: &SqlitePool, paths: &StoragePaths, id: i64) -> Result<()> {
-    let record: FrpDownload = sqlx::query_as("SELECT * FROM frp_downloads WHERE id = ?")
+    let record = sqlx::query_as("SELECT * FROM frp_downloads WHERE id = ?")
         .bind(id)
         .fetch_one(pool)
         .await?;
+    let record = resolve_paths(paths, record);
     let trash = tempfile::Builder::new()
         .prefix(".frp-delete-")
         .tempdir_in(paths.versions())?;
@@ -581,11 +609,22 @@ mod tests {
         let executable = PathBuf::from(row.frpc_path.unwrap());
         assert_eq!(fs::read(&executable).unwrap(), b"test client");
         assert!(!executable.with_file_name("README.md").exists());
-        assert_eq!(installed(&storage.pool).await.unwrap().len(), 1);
+        assert_eq!(
+            installed(&storage.pool, &storage.paths)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
         delete(&storage.pool, &storage.paths, row.id).await.unwrap();
         assert!(!executable.exists());
         assert!(!Path::new(&row.archive_path.unwrap()).exists());
-        assert!(installed(&storage.pool).await.unwrap().is_empty());
+        assert!(
+            installed(&storage.pool, &storage.paths)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         storage.pool.close().await;
     }
 

@@ -4,7 +4,7 @@ FrpcPilot 是基于 Rust 和 GPUI Kit 的 frpc 桌面客户端，可管理服务
 
 ## 下载与启动
 
-当前 GPUI 正式版为 [v2.0.2](https://github.com/SparksFly91/FrpcPilot/releases/tag/v2.0.2)。从发行页下载与你的系统匹配的安装包。
+当前 GPUI 正式版为 [v2.0.3](https://github.com/SparksFly91/FrpcPilot/releases/tag/v2.0.3)。从发行页下载与你的系统匹配的安装包。
 
 | 平台 | 安装包 | 启动方式 |
 | --- | --- | --- |
@@ -23,9 +23,9 @@ Windows 和 Linux 将数据保存在可执行文件所在目录，macOS 将数�
 
 ## 检查更新
 
-点击标题栏或「设置 → 关于」里的「检查更新」。首次进入「关于」时也会静默检查。应用会查找 GitHub Releases 中带有当前平台安装包的较新 GPUI 正式版，并在提示中提供对应的发行页链接，供你手动下载安装。
+从 v2.0.3 开始，应用会在启动后检查 GitHub Releases，也可点击标题栏或「设置 → 关于」里的「检查更新」。发现更新时会在后台下载当前平台的正式安装包，并核对 GitHub 官方 API 提供的 SHA-256。校验通过后，点击「重启并更新」即可原地替换程序并重新启动。更新需要当前用户对安装目录拥有写权限，重启会停止正在运行的 frpc。
 
-可用 [GPUI v2.0.0 分支构建](https://github.com/SparksFly91/FrpcPilot/actions/runs/50724266037#artifacts) 验证联网更新。打开「检查更新」后，应用应提示有新版本，点击发行页按钮可打开 v2.0.2 的下载页。用 v2.0.2 再检查一次，可验证「已是最新版本」提示。
+更新弹窗也提供发行页链接。旧版更新器、开发构建、自行打包的 AppImage 或只能通过镜像获取版本信息时，可从发行页手动下载安装。
 
 本地可执行 `cargo test --locked -p frpcpilot-platform updater::tests` 验证版本比较、三个平台的安装包匹配，以及草稿、预发行和旧版的过滤。
 

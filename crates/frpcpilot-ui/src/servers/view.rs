@@ -350,20 +350,20 @@ impl ServersView {
         }
         cx.notify();
 
-        let (pool, runtime, probe, run_dir) = {
+        let (pool, runtime, probe, paths) = {
             let services = cx.global::<Services>();
             (
                 services.initialized.pool.clone(),
                 services.runtime.handle(),
                 services.probe.clone(),
-                services.initialized.paths.run(),
+                services.initialized.paths.clone(),
             )
         };
         let window_handle = self.window_handle;
 
         cx.spawn(async move |this, cx| {
             let response = runtime
-                .spawn(async move { test_server(&pool, &probe, run_dir, server_id, None).await })
+                .spawn(async move { test_server(&pool, &probe, paths, server_id, None).await })
                 .await
                 .unwrap_or_else(|error| ApiResponse::error(500, &error.to_string()));
 

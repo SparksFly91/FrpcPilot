@@ -12,6 +12,7 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 use crate::db::init_pool;
+use crate::models::FrpDownload;
 
 #[derive(Clone, Debug)]
 pub struct StoragePaths {
@@ -67,6 +68,32 @@ impl StoragePaths {
     }
     pub fn lock_file(&self) -> PathBuf {
         self.data().join("storage.lock")
+    }
+
+    pub(crate) fn relative_path(&self, path: &Path) -> io::Result<String> {
+        let relative = path.strip_prefix(&self.root).map_err(io::Error::other)?;
+        if !relative
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Invalid managed path",
+            ));
+        }
+        Ok(relative.to_string_lossy().replace('\\', "/"))
+    }
+
+    pub(crate) fn resolve_path(&self, value: &str) -> Option<PathBuf> {
+        let path = Path::new(value);
+        if path.is_absolute() {
+            return Some(path.to_owned());
+        }
+        (!value.is_empty()
+            && path
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_))))
+        .then(|| self.root.join(path))
     }
 }
 
@@ -147,11 +174,52 @@ pub async fn initialize(paths: &StoragePaths) -> Result<InitializedStorage, Stri
     let pool = init_pool(&paths.db())
         .await
         .map_err(|e| format!("初始化数据库失败：{e}"))?;
+    migrate_paths(&pool, paths)
+        .await
+        .map_err(|e| format!("迁移 Frp 路径失败：{e}"))?;
     Ok(InitializedStorage {
         paths: paths.clone(),
         pool,
         lock,
     })
+}
+
+async fn migrate_paths(pool: &SqlitePool, paths: &StoragePaths) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let records: Vec<FrpDownload> = sqlx::query_as("SELECT * FROM frp_downloads")
+        .fetch_all(&mut *tx)
+        .await?;
+    for record in records {
+        let convert = |value: &Option<String>| {
+            value.as_ref().map(|value| {
+                let path = Path::new(value);
+                if !path.is_absolute() {
+                    return value.clone();
+                }
+                if let Ok(relative) = paths.relative_path(path) {
+                    return relative;
+                }
+                let normalized = value.replace('\\', "/");
+                for prefix in ["/frp/versions/", "/data/frp/"] {
+                    if let Some(index) = normalized.rfind(prefix) {
+                        let relative = &normalized[index + 1..];
+                        if paths.resolve_path(relative).is_some() {
+                            return relative.to_owned();
+                        }
+                    }
+                }
+                value.clone()
+            })
+        };
+        let archive = convert(&record.archive_path);
+        let frpc = convert(&record.frpc_path);
+        let frps = convert(&record.frps_path);
+        if archive != record.archive_path || frpc != record.frpc_path || frps != record.frps_path {
+            sqlx::query("UPDATE frp_downloads SET archive_path = ?, frpc_path = ?, frps_path = ? WHERE id = ?")
+                .bind(archive).bind(frpc).bind(frps).bind(record.id).execute(&mut *tx).await?;
+        }
+    }
+    tx.commit().await
 }
 
 fn data_directory_error(path: &Path, error: io::Error) -> String {

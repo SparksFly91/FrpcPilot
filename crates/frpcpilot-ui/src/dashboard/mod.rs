@@ -143,10 +143,11 @@ impl DashboardView {
         self.last_refresh = Instant::now();
         let services = cx.global::<Services>();
         let pool = services.initialized.pool.clone();
+        let paths = services.initialized.paths.clone();
         let loader = services.runtime.spawn(async move {
             tokio::join!(
                 frpcpilot_core::repo::counts(&pool),
-                runner::installed_clients(&pool)
+                runner::installed_clients(&pool, &paths)
             )
         });
         cx.spawn_in(window, async move |view, cx| {

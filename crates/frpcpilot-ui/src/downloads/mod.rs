@@ -90,7 +90,8 @@ impl DownloadsView {
         let runtime = services.runtime.handle();
         let pool = services.initialized.pool.clone();
         let http = services.http.clone();
-        let local = runtime.spawn(async move { frp_release::installed(&pool).await });
+        let paths = services.initialized.paths.clone();
+        let local = runtime.spawn(async move { frp_release::installed(&pool, &paths).await });
         let remote = runtime.spawn(async move { frp_release::fetch(&http).await });
         cx.spawn(async move |this, cx| {
             let result = local

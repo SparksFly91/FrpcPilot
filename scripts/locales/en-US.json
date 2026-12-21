@@ -350,6 +350,7 @@
     "wechatTip": "Scan the QR code to add me"
   },
   "update": {
+    "restartToInstall": "Restart and update",
     "title": "New version v{version} is available ✨",
     "hello": "Ta-da~ A brand new version is ready and waiting for you (๑•̀ㅂ•́)و✧",
     "tip": "Here's what this little update brings — scroll down and take a peek~",

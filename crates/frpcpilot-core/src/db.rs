@@ -85,7 +85,8 @@ pub async fn init_pool(db_path: &Path) -> Result<SqlitePool, sqlx::Error> {
 
     let options = SqliteConnectOptions::new()
         .filename(db_path)
-        .create_if_missing(true);
+        .create_if_missing(true)
+        .pragma("secure_delete", "ON");
     let pool = SqlitePoolOptions::new()
         .max_connections(5)
         .min_connections(1)
@@ -93,6 +94,7 @@ pub async fn init_pool(db_path: &Path) -> Result<SqlitePool, sqlx::Error> {
         .await?;
 
     apply_schema(&pool).await?;
+    crate::server_token::migrate(&pool).await?;
     Ok(pool)
 }
 
@@ -121,7 +123,68 @@ mod tests {
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        assert_eq!(tables, vec!["frp_downloads", "servers", "tunnels"]);
+        assert_eq!(
+            tables,
+            vec![
+                "frp_downloads",
+                "frpcpilot_migrations",
+                "servers",
+                "tunnels"
+            ]
+        );
         pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn migrates_plaintext_token_and_reopens_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.db");
+        let old = SqlitePool::connect_with(
+            SqliteConnectOptions::new()
+                .filename(&path)
+                .create_if_missing(true)
+                .pragma("secure_delete", "OFF"),
+        )
+        .await
+        .unwrap();
+        apply_schema(&old).await.unwrap();
+        let legacy_token = "legacy-token-plaintext-fixture";
+        let deleted_token = "deleted-token-plaintext-fixture";
+        sqlx::query("INSERT INTO servers (name, addr, token) VALUES ('test', 'localhost', ?), ('deleted', 'localhost', ?)")
+            .bind(legacy_token)
+            .bind(deleted_token)
+            .execute(&old)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM servers WHERE name = 'deleted'")
+            .execute(&old)
+            .await
+            .unwrap();
+        old.close().await;
+
+        let pool = init_pool(&path).await.unwrap();
+        let stored: String = sqlx::query_scalar("SELECT token FROM servers")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(stored.starts_with("enc:v1:"));
+        assert!(!stored.contains(legacy_token));
+        pool.close().await;
+        let bytes = std::fs::read(&path).unwrap();
+        for token in [legacy_token, deleted_token] {
+            assert!(
+                !bytes
+                    .windows(token.len())
+                    .any(|part| part == token.as_bytes())
+            );
+        }
+
+        let pool = init_pool(&path).await.unwrap();
+        let server = sqlx::query_as("SELECT * FROM servers")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let server = crate::server_token::decrypt(&pool, server).unwrap();
+        assert_eq!(server.token.as_deref(), Some(legacy_token));
     }
 }

@@ -125,12 +125,21 @@ impl NativeTray {
 struct Lifecycle {
     tray: Option<NativeTray>,
     confirming: bool,
+    installing_update: bool,
 }
 impl Global for Lifecycle {}
 
 pub(crate) fn available(cx: &App) -> bool {
     cx.try_global::<Lifecycle>()
         .is_some_and(|lifecycle| lifecycle.tray.is_some())
+}
+
+pub(crate) fn set_installing_update(cx: &mut App, installing: bool) {
+    let lifecycle = cx.global_mut::<Lifecycle>();
+    lifecycle.installing_update = installing;
+    if let Some(tray) = &lifecycle.tray {
+        tray.quit.set_enabled(!installing);
+    }
 }
 
 pub(crate) fn language_changed(cx: &App) {
@@ -161,6 +170,7 @@ pub(crate) fn install(window: &mut Window, cx: &mut App) {
     cx.set_global(Lifecycle {
         tray,
         confirming: false,
+        installing_update: false,
     });
     window.on_window_should_close(cx, |window, cx| {
         request(window, cx);
@@ -174,8 +184,16 @@ pub(crate) fn install(window: &mut Window, cx: &mut App) {
                 TrayIconEvent::Click { id, button: MouseButton::Left, button_state: MouseButtonState::Up, .. } if id == icon));
             let events: Vec<_> = MenuEvent::receiver().try_iter().collect();
             if events.iter().any(|event| event.id == quit) {
-                let _ = cx.update(|_, cx| cx.quit());
-                break;
+                let quit_requested = cx.update(|_, cx| {
+                    if cx.global::<Lifecycle>().installing_update {
+                        return false;
+                    }
+                    cx.quit();
+                    true
+                });
+                if !matches!(quit_requested, Ok(false)) {
+                    break;
+                }
             }
             if cx.update(|window, cx| {
                 if clicked || events.iter().any(|event| event.id == show) { reveal(window, cx); }
@@ -218,7 +236,8 @@ fn apply(choice: Choice, window: &mut Window, cx: &mut App) {
 }
 
 pub(crate) fn request(window: &mut Window, cx: &mut App) {
-    if cx.global::<Lifecycle>().confirming {
+    let lifecycle = cx.global::<Lifecycle>();
+    if lifecycle.confirming || lifecycle.installing_update {
         return;
     }
     let (behavior, choice) = preferences(cx);

@@ -66,7 +66,10 @@ pub struct Snapshot {
     pub logs: Vec<FrpcLogEvent>,
 }
 
-pub async fn installed_clients(pool: &SqlitePool) -> Result<Vec<FrpDownload>, sqlx::Error> {
+pub async fn installed_clients(
+    pool: &SqlitePool,
+    paths: &StoragePaths,
+) -> Result<Vec<FrpDownload>, sqlx::Error> {
     let (os, arch) = current_platform();
     let mut records: Vec<FrpDownload> = sqlx::query_as(
         "SELECT * FROM frp_downloads WHERE os = ? AND arch = ? ORDER BY created_at DESC, id DESC",
@@ -75,12 +78,12 @@ pub async fn installed_clients(pool: &SqlitePool) -> Result<Vec<FrpDownload>, sq
     .bind(arch)
     .fetch_all(pool)
     .await?;
-    records.retain(|record| usable_path(record).is_some());
+    records.retain(|record| usable_path(paths, record).is_some());
     Ok(records)
 }
 
-fn usable_path(record: &FrpDownload) -> Option<&Path> {
-    let path = Path::new(record.frpc_path.as_deref()?);
+fn usable_path(paths: &StoragePaths, record: &FrpDownload) -> Option<PathBuf> {
+    let path = paths.resolve_path(record.frpc_path.as_deref()?)?;
     path.is_file().then_some(path)
 }
 
@@ -139,12 +142,13 @@ impl FrpcRunner {
                 .fetch_optional(&mut *tx)
                 .await?
                 .ok_or(StartError::ClientUnavailable)?;
-        let executable = usable_path(&record)
+        let executable = usable_path(paths, &record)
             .ok_or(StartError::ClientUnavailable)?
             .canonicalize()?;
         let server: Server = sqlx::query_as(
             "SELECT * FROM servers WHERE enabled = 1 ORDER BY pinned DESC, sort ASC, id ASC LIMIT 1",
         ).fetch_optional(&mut *tx).await?.ok_or(StartError::ServerMissing)?;
+        let server = crate::server_token::decrypt(pool, server)?;
         let tunnels: Vec<Tunnel> = sqlx::query_as(
             "SELECT * FROM tunnels WHERE enabled = 1 ORDER BY pinned DESC, sort ASC, id ASC",
         )

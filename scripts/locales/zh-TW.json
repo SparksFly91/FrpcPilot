@@ -350,6 +350,7 @@
     "wechatTip": "掃描 QR Code 加入好友"
   },
   "update": {
+    "restartToInstall": "重新啟動並更新",
     "title": "發現新版本 v{version} ✨",
     "hello": "新版本已準備就緒，歡迎更新！",
     "tip": "以下是本次更新的內容，向下捲動即可查看。",

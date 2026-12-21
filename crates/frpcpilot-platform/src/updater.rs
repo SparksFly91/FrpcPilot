@@ -2,6 +2,9 @@
 
 use std::time::Duration;
 
+mod install;
+pub use install::StagedUpdate;
+
 use frpcpilot_core::HttpClient;
 use semver::Version;
 use serde::Deserialize;
@@ -16,6 +19,14 @@ pub struct LatestRelease {
     pub version: String,
     pub notes: String,
     pub url: String,
+    download: Option<ReleaseDownload>,
+}
+
+#[derive(Debug, Clone)]
+struct ReleaseDownload {
+    url: String,
+    sha256: String,
+    size: u64,
 }
 
 #[derive(Deserialize)]
@@ -32,6 +43,7 @@ struct GithubAsset {
     name: String,
     size: u64,
     state: String,
+    digest: Option<String>,
 }
 
 fn version(value: &str) -> Result<Version, semver::Error> {
@@ -60,13 +72,20 @@ pub async fn check(http: &HttpClient, current: &str) -> Result<Option<LatestRele
     let package = package_for(os, arch)
         .ok_or_else(|| format!("FrpcPilot release packages are unavailable for {os}/{arch}"))?;
 
-    let releases = match fetch_releases(http, RELEASES_API).await {
-        Ok(releases) => releases,
-        Err(direct_error) => fetch_releases(http, &HttpClient::mirror_url(RELEASES_API))
-            .await
-            .map_err(|mirror_error| format!("{direct_error} (mirror: {mirror_error})"))?,
+    let (releases, trusted) = match fetch_releases(http, RELEASES_API).await {
+        Ok(releases) => (releases, true),
+        Err(direct_error) => (
+            fetch_releases(http, &HttpClient::mirror_url(RELEASES_API))
+                .await
+                .map_err(|mirror_error| format!("{direct_error} (mirror: {mirror_error})"))?,
+            false,
+        ),
     };
-    Ok(select_update(releases, &current, package))
+    let mut update = select_update(releases, &current, package);
+    if !trusted && let Some(release) = &mut update {
+        release.download = None;
+    }
+    Ok(update)
 }
 
 fn select_update(
@@ -95,6 +114,19 @@ fn select_update(
         version: release.tag_name,
         notes: release.body.unwrap_or_default(),
         url: format!("{RELEASES_PAGE}/tag/v{version}"),
+        download: release.assets.into_iter().find_map(|asset| {
+            let sha256 = asset.digest?.strip_prefix("sha256:")?.to_ascii_lowercase();
+            (asset.name == package
+                && asset.state == "uploaded"
+                && asset.size > 0
+                && sha256.len() == 64
+                && sha256.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .then(|| ReleaseDownload {
+                url: format!("{RELEASES_PAGE}/download/v{version}/{package}"),
+                sha256,
+                size: asset.size,
+            })
+        }),
     })
 }
 
@@ -134,6 +166,7 @@ mod tests {
                 name: package.into(),
                 state: "uploaded".into(),
                 size: 1,
+                digest: None,
             }],
         }
     }
@@ -146,12 +179,15 @@ mod tests {
         prerelease.prerelease = true;
         let mut pending = release("v2.11.0", WINDOWS);
         pending.assets[0].state = "new".into();
+        let mut newest = release("v2.10.0", WINDOWS);
+        let digest = "b1".repeat(32);
+        newest.assets[0].digest = Some(format!("sha256:{digest}"));
         let update = select_update(
             vec![
                 release("v1.99.0", WINDOWS),
                 release("v2.9.0", WINDOWS),
                 prerelease,
-                release("v2.10.0", WINDOWS),
+                newest,
                 release("v3.0.0-alpha.1", WINDOWS),
                 draft,
                 pending,
@@ -164,6 +200,12 @@ mod tests {
         assert_eq!(update.version, "v2.10.0");
         assert_eq!(update.notes, "Release notes");
         assert_eq!(update.url, format!("{RELEASES_PAGE}/tag/v2.10.0"));
+        let download = update.download.unwrap();
+        assert_eq!(download.sha256, digest);
+        assert_eq!(
+            download.url,
+            format!("{RELEASES_PAGE}/download/v2.10.0/{WINDOWS}")
+        );
     }
 
     #[test]

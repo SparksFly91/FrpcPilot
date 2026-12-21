@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use frpcpilot_core::prefs::keys;
 use frpcpilot_platform::{dialogs, updater};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -214,6 +216,8 @@ pub(crate) struct UpdateCheck {
     pub(crate) checking: bool,
     checked_silently: bool,
     available: Option<updater::LatestRelease>,
+    prepared: Option<Arc<updater::StagedUpdate>>,
+    applying: bool,
 }
 
 impl UpdateCheck {
@@ -221,17 +225,17 @@ impl UpdateCheck {
         self.available.is_some()
     }
 
-    pub(super) fn check_once(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn check_once(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.checked_silently {
             self.check(false, window, cx);
         }
     }
 
     pub(crate) fn check(&mut self, manual: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.checking {
+        if self.checking || self.applying {
             return;
         }
-        if manual && self.available.is_some() {
+        if manual && self.prepared.is_some() {
             self.show_update(window, cx);
             return;
         }
@@ -241,34 +245,54 @@ impl UpdateCheck {
         let services = cx.global::<Services>();
         let http = services.http.clone();
         let current = services.version;
-        let task = services
-            .runtime
-            .spawn(async move { updater::check(&http, current).await });
+        let paths = services.initialized.paths.clone();
+        let ignored = services
+            .preferences
+            .get(keys::IGNORED_UPDATE)
+            .unwrap_or_default();
+        let task = services.runtime.spawn(async move {
+            let release = updater::check(&http, current)
+                .await?
+                .filter(|release| manual || !updater::same_version(&ignored, &release.version));
+            let prepared = match &release {
+                Some(release) => release.download(&http, &paths).await,
+                None => Ok(None),
+            };
+            Ok::<_, String>((release, prepared))
+        });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await.unwrap_or_else(|error| Err(error.to_string()));
             let _ = cx.update(|window, cx| {
                 view.update(cx, |view, cx| {
                     view.checking = false;
                     match result {
-                        Ok(Some(release)) => {
-                            let ignored = cx
-                                .global::<Services>()
-                                .preferences
-                                .get(keys::IGNORED_UPDATE)
-                                .unwrap_or_default();
-                            if manual || !updater::same_version(&ignored, &release.version) {
-                                view.available = Some(release);
+                        Ok((Some(release), prepared)) => {
+                            view.available = Some(release);
+                            view.prepared = None;
+                            match prepared {
+                                Ok(prepared) => view.prepared = prepared.map(Arc::new),
+                                Err(error) if manual => {
+                                    notify(window, cx, error, NotificationType::Error)
+                                }
+                                Err(error) => tracing::warn!("Update download failed: {error}"),
                             }
-                            if manual {
+                            if manual || (view.prepared.is_some() && !window.has_active_dialog(cx))
+                            {
                                 view.show_update(window, cx);
                             }
                         }
-                        Ok(None) if manual => notify(
-                            window,
-                            cx,
-                            t!("update.upToDate").to_string(),
-                            NotificationType::Success,
-                        ),
+                        Ok((None, _)) => {
+                            view.available = None;
+                            view.prepared = None;
+                            if manual {
+                                notify(
+                                    window,
+                                    cx,
+                                    t!("update.upToDate").to_string(),
+                                    NotificationType::Success,
+                                );
+                            }
+                        }
                         Err(message) if manual => notify(
                             window,
                             cx,
@@ -284,6 +308,43 @@ impl UpdateCheck {
         .detach();
     }
 
+    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.applying {
+            return;
+        }
+        let Some(prepared) = self.prepared.clone() else {
+            return;
+        };
+        if let Err(error) = cx.global::<Services>().preferences.flush() {
+            notify(window, cx, error.to_string(), NotificationType::Error);
+            return;
+        }
+        self.applying = true;
+        crate::window_close::set_installing_update(cx, true);
+        cx.notify();
+        let install = cx.background_spawn(async move { prepared.install() });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = install.await;
+            let _ = cx.update(|window, cx| {
+                let _ = view.update(cx, |view, cx| {
+                    view.applying = false;
+                    crate::window_close::set_installing_update(cx, false);
+                    match result {
+                        Ok(executable) => {
+                            cx.set_restart_path(executable);
+                            window.defer(cx, |_, cx| cx.restart());
+                        }
+                        Err(error) => {
+                            notify(window, cx, error.to_string(), NotificationType::Error)
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
     fn show_update(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(update) = self.available.clone() else {
             return;
@@ -294,6 +355,11 @@ impl UpdateCheck {
             let latest = update.version.clone();
             let release_url = update.url.clone();
             let owner = view.clone();
+            let apply = view.clone();
+            let (ready, applying) = view.upgrade().map_or((false, false), |view| {
+                let state = view.read(cx);
+                (state.prepared.is_some(), state.applying)
+            });
             let mut body = v_flex()
                 .gap_3()
                 .child(
@@ -326,7 +392,7 @@ impl UpdateCheck {
                 ));
             }
             dialog
-                .title(t!("update.title").to_string())
+                .title(t!("update.title", version = latest.trim_start_matches('v')).to_string())
                 .w(px(560.))
                 .bg(theme::dialog_fill(cx))
                 .child(body)
@@ -335,10 +401,12 @@ impl UpdateCheck {
                         .child(
                             Button::new("settings-ignore-update")
                                 .label(t!("update.ignore").to_string())
+                                .disabled(applying)
                                 .on_click(move |_, window, cx| {
                                     if persist(window, cx, keys::IGNORED_UPDATE, latest.clone()) {
                                         let _ = owner.update(cx, |view, cx| {
                                             view.available = None;
+                                            view.prepared = None;
                                             cx.notify();
                                         });
                                         window.close_dialog(cx);
@@ -353,10 +421,22 @@ impl UpdateCheck {
                         )
                         .child(
                             Button::new("settings-open-release")
-                                .primary()
+                                .when(!ready, |button| button.primary())
                                 .label(t!("settings.about.openReleases").to_string())
                                 .on_click(move |_, window, cx| open_link(&release_url, window, cx)),
-                        ),
+                        )
+                        .when(ready, |footer| {
+                            footer.child(
+                                Button::new("settings-apply-update")
+                                    .primary()
+                                    .label(t!("update.restartToInstall").to_string())
+                                    .disabled(applying)
+                                    .loading(applying)
+                                    .on_click(move |_, window, cx| {
+                                        let _ = apply.update(cx, |view, cx| view.apply(window, cx));
+                                    }),
+                            )
+                        }),
                 )
         });
     }
