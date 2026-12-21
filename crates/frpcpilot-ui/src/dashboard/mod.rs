@@ -9,13 +9,14 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::NotificationType;
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
-use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rust_i18n::t;
 
 use self::logs::LogPanel;
+pub(crate) use self::stats::Activity;
+use self::stats::RunState;
 use crate::page_controls::{notice, panel};
 use crate::services::Services;
 
@@ -103,11 +104,10 @@ impl DashboardView {
                 if !cx
                     .update(|window, cx| {
                         view.update(cx, |view, cx| {
-                            if view.visible {
-                                view.poll(cx);
-                                if view.last_refresh.elapsed() >= Duration::from_secs(2) {
-                                    view.refresh(window, cx);
-                                }
+                            view.poll(cx);
+                            if view.visible && view.last_refresh.elapsed() >= Duration::from_secs(2)
+                            {
+                                view.refresh(window, cx);
                             }
                         })
                         .is_ok()
@@ -216,7 +216,13 @@ impl DashboardView {
     fn poll(&mut self, cx: &mut Context<Self>) {
         let services = cx.global::<Services>();
         let sample = services.system_stats.snapshot();
-        let snapshot = services.runner.snapshot(self.log_cursor);
+        // The sidebar needs process status even while the log panel is offscreen.
+        let after = if self.visible {
+            self.log_cursor
+        } else {
+            u64::MAX
+        };
+        let snapshot = services.runner.snapshot(after);
         let failed = snapshot
             .exit
             .is_some_and(|exit| exit.reason == "exited" && exit.code != Some(0));
@@ -227,10 +233,26 @@ impl DashboardView {
         self.usage = sample;
         self.status = snapshot.status;
         self.exited_with_error = failed;
-        self.log_cursor = snapshot.next_cursor;
-        self.logs.append(snapshot.logs);
+        if self.visible {
+            self.log_cursor = snapshot.next_cursor;
+            self.logs.append(snapshot.logs);
+        }
         if changed {
             cx.notify();
+        }
+    }
+
+    pub(crate) fn activity(&self) -> Activity {
+        let state = match (self.pending, self.status.is_some(), self.exited_with_error) {
+            (Some(Pending::Start), _, _) => RunState::Starting,
+            (Some(Pending::Stop), _, _) => RunState::Stopping,
+            (_, true, _) => RunState::Running,
+            (_, _, true) => RunState::Failed,
+            _ => RunState::Stopped,
+        };
+        Activity {
+            usage: self.usage,
+            state,
         }
     }
 
@@ -307,20 +329,8 @@ impl DashboardView {
 
     fn controls(&self, cx: &mut Context<Self>) -> Div {
         let running = self.status.is_some();
-        let version = self
-            .status
-            .as_ref()
-            .and_then(|status| status.version.clone());
         let locked = running || self.pending.is_some();
-        let tag = match (self.pending, running, self.exited_with_error) {
-            (Some(Pending::Start), _, _) => Tag::info().child(t!("dashboard.starting").to_string()),
-            (Some(Pending::Stop), _, _) => {
-                Tag::warning().child(t!("dashboard.stopping").to_string())
-            }
-            (_, true, _) => Tag::success().child(t!("system.statusRunning").to_string()),
-            (_, _, true) => Tag::danger().child(t!("system.statusError").to_string()),
-            _ => Tag::secondary().child(t!("system.statusStopped").to_string()),
-        };
+        let version_label = t!("dashboard.frpcVersion").to_string();
         let empty =
             self.catalog.is_empty() && self.counts.is_some() && self.refresh_error.is_none();
         panel(cx)
@@ -342,25 +352,21 @@ impl DashboardView {
                             .child(
                                 div()
                                     .text_sm()
-                                    .font_semibold()
-                                    .child(t!("system.status").to_string()),
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(version_label.clone()),
                             )
-                            .child(tag)
-                            .when_some(version, |row, version| {
-                                row.child(Tag::info().child(version))
-                            }),
+                            .child(
+                                Select::new(&self.versions)
+                                    .w(px(256.))
+                                    .disabled(locked || self.catalog.is_empty())
+                                    .placeholder(version_label.clone())
+                                    .accessibility_label(version_label),
+                            ),
                     )
                     .child(
                         h_flex()
                             .gap_2()
                             .flex_shrink_0()
-                            .child(
-                                Select::new(&self.versions)
-                                    .w(px(180.))
-                                    .disabled(locked || self.catalog.is_empty())
-                                    .placeholder(t!("dashboard.frpcVersion").to_string())
-                                    .accessibility_label(t!("dashboard.frpcVersion").to_string()),
-                            )
                             .child(
                                 Button::new("dashboard-start")
                                     .primary()
@@ -399,12 +405,22 @@ impl DashboardView {
 
 impl Render for DashboardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let activity = self.activity();
+        let running_version = self
+            .status
+            .as_ref()
+            .and_then(|status| status.version.clone());
         v_flex()
             .size_full()
             .gap_3()
-            .child(stats::stats(self.counts, self.usage, cx).flex_shrink_0())
-            .child(stats::details(self.details.as_ref(), window, cx))
+            .child(stats::summary(
+                self.counts,
+                self.details.as_ref(),
+                activity,
+                window,
+                cx,
+            ))
             .child(self.controls(cx))
-            .child(self.logs.render(cx))
+            .child(self.logs.render(activity.state.tag(), running_version, cx))
     }
 }

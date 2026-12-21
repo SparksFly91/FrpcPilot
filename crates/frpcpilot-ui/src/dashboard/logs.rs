@@ -4,9 +4,11 @@ use frpcpilot_core::models::FrpcLogEvent;
 use frpcpilot_core::runner::LOG_LIMIT;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rust_i18n::t;
 
@@ -48,7 +50,12 @@ impl LogPanel {
         self.list.set_follow_mode(FollowMode::Tail);
     }
 
-    pub(super) fn render(&self, cx: &mut Context<DashboardView>) -> Div {
+    pub(super) fn render(
+        &self,
+        status: Tag,
+        version: Option<String>,
+        cx: &mut Context<DashboardView>,
+    ) -> Div {
         let muted = cx.theme().muted_foreground;
         let heading = h_flex()
             .w_full()
@@ -60,10 +67,18 @@ impl LogPanel {
             .border_b_1()
             .border_color(cx.theme().border.opacity(0.6))
             .child(
-                div()
-                    .text_sm()
-                    .font_semibold()
-                    .child(t!("dashboard.logs").to_string()),
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .child(t!("dashboard.logs").to_string()),
+                    )
+                    .when_some(version, |row, version| {
+                        row.child(Tag::info().child(version))
+                    })
+                    .child(status),
             )
             .child(
                 Button::new("dashboard-clear-logs")

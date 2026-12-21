@@ -14,8 +14,19 @@ pub struct AppAssets;
 icon_assets!(
     FrpcPilotIcons,
     [
-        Server, Waypoints, Download, Pencil, Trash, Activity, Languages, Lightbulb, CloudSync,
-        Github
+        Server,
+        Waypoints,
+        Download,
+        Pencil,
+        Trash,
+        Activity,
+        Languages,
+        Lightbulb,
+        CloudSync,
+        Github,
+        Monitor,
+        PanelLeftClose,
+        PanelLeftOpen
     ]
 );
 

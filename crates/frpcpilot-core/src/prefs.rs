@@ -17,6 +17,7 @@ pub mod keys {
     pub const CARD_TRANSPARENCY: &str = "frpcpilot:card-transparency";
     pub const MODAL_TRANSPARENCY: &str = "frpcpilot:modal-transparency";
     pub const OVERLAY_TRANSPARENCY: &str = "frpcpilot:background-overlay-transparency";
+    pub const SIDEBAR_COLLAPSED: &str = "frpcpilot:sidebar-collapsed";
     pub const CLOSE_CHOICE: &str = "frpcpilot:close-choice";
     pub const CLOSE_BEHAVIOR: &str = "frpcpilot:close-behavior";
     pub const ONBOARDING_DISMISSED: &str = "frpcpilot:onboarding-dismissed";

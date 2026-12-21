@@ -1,6 +1,8 @@
 //! 最小应用外壳：标题栏 + 左侧导航 + 主内容区。
 //!
 
+mod sidebar;
+
 use frpcpilot_core::prefs::keys;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -10,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rust_i18n::t;
 
-use crate::dashboard::DashboardView;
+use crate::dashboard::{Activity, DashboardView};
 use crate::downloads::DownloadsView;
 use crate::i18n;
 use crate::onboarding;
@@ -30,12 +32,11 @@ pub(crate) enum NavPage {
 }
 
 impl NavPage {
-    const ALL: [NavPage; 5] = [
+    const MAIN: [Self; 4] = [
         Self::Dashboard,
         Self::Servers,
         Self::Tunnels,
         Self::Downloads,
-        Self::Settings,
     ];
 
     fn label(self) -> String {
@@ -71,6 +72,8 @@ impl NavPage {
 
 pub struct AppRoot {
     active: NavPage,
+    sidebar_collapsed: bool,
+    activity: Activity,
     dashboard: Entity<DashboardView>,
     servers: Entity<ServersView>,
     tunnels: Option<Entity<TunnelsView>>,
@@ -83,6 +86,21 @@ impl AppRoot {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let servers = cx.new(|cx| ServersView::new(window, cx));
         let dashboard = cx.new(|cx| DashboardView::new(window, cx));
+        let activity = dashboard.read(cx).activity();
+        cx.observe(&dashboard, |app, dashboard, cx| {
+            let activity = dashboard.read(cx).activity();
+            if app.activity != activity {
+                app.activity = activity;
+                cx.notify();
+            }
+        })
+        .detach();
+        let sidebar_collapsed = cx
+            .global::<crate::Services>()
+            .preferences
+            .get(keys::SIDEBAR_COLLAPSED)
+            .as_deref()
+            == Some("true");
         let updates = cx.new(|_| UpdateCheck::default());
         cx.observe(&updates, |_, _, cx| cx.notify()).detach();
         crate::window_close::install(window, cx);
@@ -101,6 +119,8 @@ impl AppRoot {
             .detach();
         Self {
             active: NavPage::Dashboard,
+            sidebar_collapsed,
+            activity,
             dashboard,
             servers,
             tunnels: None,
@@ -261,64 +281,8 @@ impl Render for AppRoot {
         let tokens = theme::tokens(cx);
         let background = cx.theme().background;
         let foreground = cx.theme().foreground;
-        let primary = cx.theme().primary;
         let muted_foreground = cx.theme().muted_foreground;
         let border_color = cx.theme().border.opacity(0.6);
-        let list_active = cx.theme().list_active;
-        let list_hover = cx.theme().list_hover;
-
-        let mut sidebar = v_flex()
-            .w(px(200.))
-            .h_full()
-            .flex_shrink_0()
-            .gap_1()
-            .p_3()
-            .rounded(px(tokens.radius))
-            .bg(tokens.card_fill(false))
-            .border_1()
-            .border_color(border_color)
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_2()
-                    .mb_2()
-                    .child(Icon::new(IconName::Server).text_color(primary))
-                    .child(
-                        div()
-                            .text_base()
-                            .font_semibold()
-                            .child(t!("app.name").to_string()),
-                    ),
-            );
-
-        for page in NavPage::ALL {
-            let selected = self.active == page;
-            let item_text = if selected { primary } else { foreground };
-            let item_icon = if selected { primary } else { muted_foreground };
-            let hover_bg = if selected { list_active } else { list_hover };
-
-            sidebar = sidebar.child(
-                h_flex()
-                    .id(page.element_id())
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(tokens.radius))
-                    .cursor_pointer()
-                    .text_sm()
-                    .text_color(item_text)
-                    .when(selected, |this| this.bg(list_active))
-                    .hover(move |style| style.bg(hover_bg))
-                    .child(Icon::new(page.icon()).text_color(item_icon))
-                    .child(div().child(page.label()))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.navigate(page, window, cx)
-                    })),
-            );
-        }
 
         let page = match self.active {
             NavPage::Dashboard => Some(self.dashboard.clone().into_any_element()),
@@ -384,7 +348,7 @@ impl Render for AppRoot {
                     .px_3()
                     .pt_4()
                     .pb_3()
-                    .child(sidebar)
+                    .child(self.sidebar(cx))
                     .child(div().flex_1().min_w_0().h_full().child(main)),
             )
     }
