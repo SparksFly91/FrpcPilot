@@ -22,6 +22,21 @@ pub fn pick_background_image(title: &str) -> Option<PathBuf> {
         .pick_file()
 }
 
+pub fn pick_frpc_config(title: &str) -> Option<PathBuf> {
+    FileDialog::new()
+        .set_title(title)
+        .add_filter("TOML", &["toml"])
+        .pick_file()
+}
+
+pub fn save_frpc_config(title: &str) -> Option<PathBuf> {
+    FileDialog::new()
+        .set_title(title)
+        .add_filter("TOML", &["toml"])
+        .set_file_name("frpc.toml")
+        .save_file()
+}
+
 /// 选择本地 frpc 可执行文件。
 pub fn pick_frpc_executable() -> Option<PathBuf> {
     let dialog = FileDialog::new().set_title("选择 frpc 可执行文件");

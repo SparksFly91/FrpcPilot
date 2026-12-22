@@ -152,6 +152,16 @@
     }
   },
   "server": {
+    "config": {
+      "import": "Konfiguration importieren",
+      "export": "Konfiguration exportieren",
+      "importSuccess": "Ein Server und {count} Tunnel wurden importiert. Aktivieren Sie sie bei Bedarf auf den Seiten für Server und Tunnel.",
+      "exportSuccess": "Die frpc-Konfiguration wurde exportiert.",
+      "noEnabledServer": "Aktivieren Sie zuerst einen Server.",
+      "invalidToml": "Prüfen Sie die TOML-Syntax und die Feldtypen in Zeile {line}.",
+      "invalidField": "Ungültiges oder nicht unterstütztes frpc-Konfigurationsfeld: {field}",
+      "duplicateProxy": "Doppelter Tunnelname in der Konfiguration: {name}"
+    },
     "test": "Testen",
     "testing": "Wird geprüft",
     "testResult": {

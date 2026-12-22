@@ -10,7 +10,7 @@ use crate::models::{ApiResponse, Server, ServerPayload, ServerTestResult};
 use crate::probe::{ProbeClient, ServerProbe};
 
 /// 允许的传输协议（对应 transport.protocol）
-const PROTOCOLS: [&str; 4] = ["tcp", "kcp", "quic", "websocket"];
+pub(crate) const PROTOCOLS: [&str; 4] = ["tcp", "kcp", "quic", "websocket"];
 
 /// 校验提交数据，返回错误信息（None 表示通过）
 fn validate(payload: &ServerPayload) -> Option<String> {
@@ -104,7 +104,16 @@ pub async fn create_server(pool: &SqlitePool, payload: &ServerPayload) -> ApiRes
 
 async fn insert_server(pool: &SqlitePool, payload: &ServerPayload) -> Result<Server, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    let id = insert_server_row(pool, &mut tx, payload).await?;
+    tx.commit().await?;
+    fetch_by_id(pool, id).await
+}
 
+pub(crate) async fn insert_server_row(
+    pool: &SqlitePool,
+    connection: &mut sqlx::SqliteConnection,
+    payload: &ServerPayload,
+) -> Result<i64, sqlx::Error> {
     let result = sqlx::query(
         "INSERT INTO servers (name, addr, port, token, protocol, tls_enable, remark, sort, pinned, enabled) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -119,18 +128,17 @@ async fn insert_server(pool: &SqlitePool, payload: &ServerPayload) -> Result<Ser
     .bind(payload.sort)
     .bind(payload.pinned)
     .bind(payload.enabled)
-    .execute(&mut *tx)
+    .execute(&mut *connection)
     .await?;
 
     let id = result.last_insert_rowid();
 
     // 若新增时启用了该服务器，则关闭其它服务器的启用状态
     if payload.enabled {
-        disable_others(&mut *tx, id).await?;
+        disable_others(connection, id).await?;
     }
 
-    tx.commit().await?;
-    fetch_by_id(pool, id).await
+    Ok(id)
 }
 
 /// 编辑服务器

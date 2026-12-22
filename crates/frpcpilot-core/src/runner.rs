@@ -15,8 +15,8 @@ use tokio::process::{Child, Command};
 use tokio::sync::{oneshot, watch};
 
 use crate::StoragePaths;
-use crate::config::generate_frpc_config;
-use crate::models::{FrpDownload, FrpcExitEvent, FrpcLogEvent, FrpcStatus, Server, Tunnel};
+use crate::config::{generate_frpc_config, load_enabled_config};
+use crate::models::{FrpDownload, FrpcExitEvent, FrpcLogEvent, FrpcStatus};
 use crate::repo::current_platform;
 
 pub const LOG_LIMIT: usize = 5000;
@@ -145,15 +145,9 @@ impl FrpcRunner {
         let executable = usable_path(paths, &record)
             .ok_or(StartError::ClientUnavailable)?
             .canonicalize()?;
-        let server: Server = sqlx::query_as(
-            "SELECT * FROM servers WHERE enabled = 1 ORDER BY pinned DESC, sort ASC, id ASC LIMIT 1",
-        ).fetch_optional(&mut *tx).await?.ok_or(StartError::ServerMissing)?;
-        let server = crate::server_token::decrypt(pool, server)?;
-        let tunnels: Vec<Tunnel> = sqlx::query_as(
-            "SELECT * FROM tunnels WHERE enabled = 1 ORDER BY pinned DESC, sort ASC, id ASC",
-        )
-        .fetch_all(&mut *tx)
-        .await?;
+        let (server, tunnels) = load_enabled_config(pool, &mut tx)
+            .await?
+            .ok_or(StartError::ServerMissing)?;
         tx.commit().await?;
 
         let run_dir = paths.run();

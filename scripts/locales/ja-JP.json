@@ -152,6 +152,16 @@
     }
   },
   "server": {
+    "config": {
+      "import": "設定をインポート",
+      "export": "設定をエクスポート",
+      "importSuccess": "サーバー 1 台とトンネル {count} 件をインポートしました。必要に応じて各ページで有効にしてください。",
+      "exportSuccess": "frpc 設定をエクスポートしました。",
+      "noEnabledServer": "先にサーバーを有効にしてください。",
+      "invalidToml": "TOML ファイルの {line} 行目の書式とフィールドの型を確認してください。",
+      "invalidField": "無効または未対応の frpc 設定項目: {field}",
+      "duplicateProxy": "設定内でトンネル名が重複しています: {name}"
+    },
     "test": "テスト",
     "testing": "確認中",
     "testResult": {

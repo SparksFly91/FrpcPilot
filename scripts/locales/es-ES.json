@@ -152,6 +152,16 @@
     }
   },
   "server": {
+    "config": {
+      "import": "Importar configuración",
+      "export": "Exportar configuración",
+      "importSuccess": "Se importaron un servidor y {count} túneles. Actívalos según sea necesario en las páginas de servidores y túneles.",
+      "exportSuccess": "Se exportó la configuración de frpc.",
+      "noEnabledServer": "Activa primero un servidor.",
+      "invalidToml": "Revisa la sintaxis TOML y los tipos de campo en la línea {line}.",
+      "invalidField": "Campo de configuración de frpc no válido o incompatible: {field}",
+      "duplicateProxy": "Nombre de túnel duplicado en la configuración: {name}"
+    },
     "test": "Probar",
     "testing": "Comprobando",
     "testResult": {

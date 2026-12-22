@@ -33,6 +33,7 @@ pub(crate) struct TunnelsView {
     items: Vec<Tunnel>,
     loading: bool,
     writing: bool,
+    refresh_pending: bool,
     error: Option<String>,
     window: AnyWindowHandle,
 }
@@ -43,6 +44,7 @@ impl TunnelsView {
             items: Vec::new(),
             loading: false,
             writing: false,
+            refresh_pending: false,
             error: None,
             window: window.window_handle(),
         };
@@ -50,10 +52,12 @@ impl TunnelsView {
         view
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.loading || self.writing {
+            self.refresh_pending = true;
             return;
         }
+        self.refresh_pending = false;
         self.loading = true;
         self.error = None;
         cx.notify();
@@ -72,6 +76,9 @@ impl TunnelsView {
                     Err(message) => view.error = Some(message),
                 }
                 cx.notify();
+                if view.refresh_pending {
+                    view.refresh(cx);
+                }
             });
         })
         .detach();
@@ -147,6 +154,9 @@ impl TunnelsView {
                     Err(message) => notice(view.window, cx, message, NotificationType::Error),
                 }
                 cx.notify();
+                if view.refresh_pending {
+                    view.refresh(cx);
+                }
             });
         })
         .detach();

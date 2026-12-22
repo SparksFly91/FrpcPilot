@@ -152,6 +152,16 @@
     }
   },
   "server": {
+    "config": {
+      "import": "匯入設定",
+      "export": "匯出設定",
+      "importSuccess": "已匯入 1 台伺服器與 {count} 條通道。請在伺服器和通道頁面依需要啟用。",
+      "exportSuccess": "已匯出 frpc 設定。",
+      "noEnabledServer": "請先啟用一台伺服器。",
+      "invalidToml": "請檢查 TOML 檔案第 {line} 行的格式和欄位型別。",
+      "invalidField": "無效或不支援的 frpc 設定欄位：{field}",
+      "duplicateProxy": "設定中的通道名稱重複：{name}"
+    },
     "test": "測試",
     "testing": "檢測中",
     "testResult": {

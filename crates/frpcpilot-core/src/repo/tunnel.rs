@@ -42,6 +42,13 @@ pub async fn list(pool: &SqlitePool) -> Result<Vec<Tunnel>, sqlx::Error> {
 }
 
 pub async fn save(pool: &SqlitePool, payload: &TunnelPayload) -> Result<Tunnel, SaveError> {
+    save_on(pool, payload).await
+}
+
+pub(crate) async fn save_on<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    payload: &TunnelPayload,
+) -> Result<Tunnel, SaveError> {
     let name = payload.name.trim();
     let kind = payload.proxy_type.trim();
     let local_ip = payload.local_ip.trim();
@@ -125,7 +132,7 @@ pub async fn save(pool: &SqlitePool, payload: &TunnelPayload) -> Result<Tunnel, 
     if let Some(id) = payload.id {
         query = query.bind(id);
     }
-    Ok(query.fetch_one(pool).await?)
+    Ok(query.fetch_one(executor).await?)
 }
 
 pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), sqlx::Error> {

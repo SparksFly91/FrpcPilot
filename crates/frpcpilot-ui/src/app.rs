@@ -16,7 +16,7 @@ use crate::dashboard::{Activity, DashboardView};
 use crate::downloads::DownloadsView;
 use crate::i18n;
 use crate::onboarding;
-use crate::servers::ServersView;
+use crate::servers::{ConfigImported, ServersView};
 use crate::settings::{SettingsView, UpdateCheck, open_repository, persist, select_theme};
 use crate::theme::{self, ThemeMode};
 use crate::tunnels::TunnelsView;
@@ -85,6 +85,12 @@ pub struct AppRoot {
 impl AppRoot {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let servers = cx.new(|cx| ServersView::new(window, cx));
+        cx.subscribe(&servers, |app, _, _: &ConfigImported, cx| {
+            if let Some(tunnels) = &app.tunnels {
+                tunnels.update(cx, |view, cx| view.refresh(cx));
+            }
+        })
+        .detach();
         let dashboard = cx.new(|cx| DashboardView::new(window, cx));
         let activity = dashboard.read(cx).activity();
         cx.observe(&dashboard, |app, dashboard, cx| {

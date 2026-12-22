@@ -1,6 +1,6 @@
 [package]
 name = "frpcpilot-core"
-version = "2.0.3"
+version = "2.1.0"
 edition = "2024"
 description = "FrpcPilot 核心业务与基础设施（无 UI 依赖）"
 publish = false
@@ -12,6 +12,7 @@ parking_lot = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+toml = "1.2"
 sqlx = { workspace = true }
 sysinfo = { workspace = true }
 thiserror = { workspace = true }

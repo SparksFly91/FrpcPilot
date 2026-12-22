@@ -15,10 +15,13 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use rust_i18n::t;
 
+use frpcpilot_core::config::{ConfigFileError, export_frpc_config, import_frpc_config};
 use frpcpilot_core::models::{ApiResponse, Server, ServerTestResult};
 use frpcpilot_core::repo::server::{
     delete_server, get_server_list, set_server_enabled, set_server_pinned, test_server,
 };
+use frpcpilot_core::repo::tunnel::SaveError;
+use frpcpilot_platform::dialogs;
 
 use super::card::render_card;
 use super::form::{ServerForm, ServerFormEvent};
@@ -59,6 +62,31 @@ pub(super) enum ServerChange {
     Pin(bool),
 }
 
+#[derive(Clone, Copy)]
+enum ConfigAction {
+    Import,
+    Export,
+}
+
+enum ConfigTransfer {
+    Imported(usize),
+    Exported,
+}
+
+pub(crate) struct ConfigImported;
+
+fn config_error(error: ConfigFileError) -> String {
+    match error {
+        ConfigFileError::InvalidToml(line) => t!("server.config.invalidToml", line = line),
+        ConfigFileError::InvalidField(field) => t!("server.config.invalidField", field = field),
+        ConfigFileError::DuplicateProxy(name) => t!("server.config.duplicateProxy", name = name),
+        ConfigFileError::NoEnabledServer => t!("server.config.noEnabledServer"),
+        ConfigFileError::Tunnel(SaveError::Validation(key)) => t!(key),
+        other => return other.to_string(),
+    }
+    .to_string()
+}
+
 fn same_probe_settings(a: &Server, b: &Server) -> bool {
     a.addr == b.addr
         && a.port == b.port
@@ -78,6 +106,8 @@ pub struct ServersView {
     window_handle: AnyWindowHandle,
     _form_subscription: Subscription,
 }
+
+impl EventEmitter<ConfigImported> for ServersView {}
 
 impl ServersView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -179,6 +209,83 @@ impl ServersView {
         }
         self.servers
             .sort_by_key(|server| (!server.pinned, server.sort, server.id));
+    }
+
+    fn transfer_config(&mut self, action: ConfigAction, cx: &mut Context<Self>) {
+        if self.loading || self.writing || self.form.read(cx).is_saving() {
+            return;
+        }
+        let window_handle = self.window_handle;
+        if matches!(action, ConfigAction::Export)
+            && !self.servers.iter().any(|server| server.enabled)
+        {
+            push_notice(
+                cx,
+                window_handle,
+                None,
+                t!("server.config.noEnabledServer").to_string(),
+                NotificationType::Warning,
+            );
+            return;
+        }
+        self.writing = true;
+        cx.notify();
+        let services = cx.global::<Services>();
+        let pool = services.initialized.pool.clone();
+        let runtime = services.runtime.handle();
+        let title = match action {
+            ConfigAction::Import => t!("server.config.import"),
+            ConfigAction::Export => t!("server.config.export"),
+        }
+        .to_string();
+        let pick = cx.background_spawn(async move {
+            match action {
+                ConfigAction::Import => dialogs::pick_frpc_config(&title),
+                ConfigAction::Export => dialogs::save_frpc_config(&title),
+            }
+        });
+
+        cx.spawn(async move |this, cx| {
+            let result = match pick.await {
+                Some(path) => runtime
+                    .spawn(async move {
+                        match action {
+                            ConfigAction::Import => import_frpc_config(&pool, &path)
+                                .await
+                                .map(ConfigTransfer::Imported),
+                            ConfigAction::Export => export_frpc_config(&pool, &path)
+                                .await
+                                .map(|()| ConfigTransfer::Exported),
+                        }
+                    })
+                    .await
+                    .unwrap_or_else(|error| Err(error.into()))
+                    .map(Some),
+                None => Ok(None),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.writing = false;
+                cx.notify();
+                let (message, kind) = match result {
+                    Ok(Some(ConfigTransfer::Imported(count))) => {
+                        this.refresh(cx);
+                        cx.emit(ConfigImported);
+                        (
+                            t!("server.config.importSuccess", count = count).to_string(),
+                            NotificationType::Success,
+                        )
+                    }
+                    Ok(Some(ConfigTransfer::Exported)) => (
+                        t!("server.config.exportSuccess").to_string(),
+                        NotificationType::Success,
+                    ),
+                    Ok(None) => return,
+                    Err(error) => (config_error(error), NotificationType::Error),
+                };
+                push_notice(cx, window_handle, None, message, kind);
+            });
+        })
+        .detach();
     }
 
     fn open_form(&mut self, server: Option<&Server>, window: &mut Window, cx: &mut Context<Self>) {
@@ -485,6 +592,7 @@ impl Render for ServersView {
             .w_full()
             .items_center()
             .justify_between()
+            .flex_wrap()
             .gap_3()
             .px_5()
             .py_3()
@@ -501,7 +609,24 @@ impl Render for ServersView {
             .child(
                 h_flex()
                     .items_center()
+                    .flex_wrap()
                     .gap_2()
+                    .child(
+                        Button::new("servers-import-config")
+                            .label(t!("server.config.import").to_string())
+                            .disabled(self.loading || self.writing)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.transfer_config(ConfigAction::Import, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("servers-export-config")
+                            .label(t!("server.config.export").to_string())
+                            .disabled(self.loading || self.writing)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.transfer_config(ConfigAction::Export, cx);
+                            })),
+                    )
                     .child(
                         Button::new("servers-refresh")
                             .icon(IconName::RefreshCw)

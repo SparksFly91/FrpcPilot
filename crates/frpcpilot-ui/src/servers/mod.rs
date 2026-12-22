@@ -6,4 +6,5 @@ pub mod result;
 pub mod view;
 
 pub use form::{ServerForm, ServerFormEvent};
+pub(crate) use view::ConfigImported;
 pub use view::ServersView;

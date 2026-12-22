@@ -152,6 +152,16 @@
     }
   },
   "server": {
+    "config": {
+      "import": "导入配置",
+      "export": "导出配置",
+      "importSuccess": "已导入 1 台服务器和 {count} 条隧道。请在服务器和隧道页面按需启用。",
+      "exportSuccess": "已导出 frpc 配置。",
+      "noEnabledServer": "请先启用一台服务器。",
+      "invalidToml": "请检查 TOML 文件第 {line} 行的格式和字段类型。",
+      "invalidField": "无效或不受支持的 frpc 配置字段：{field}",
+      "duplicateProxy": "配置中的隧道名称重复：{name}"
+    },
     "test": "测试",
     "testing": "检测中",
     "testResult": {
