@@ -25,9 +25,7 @@ impl LatestRelease {
         if cfg!(debug_assertions) || std::env::var_os("APPIMAGE").is_some() {
             return Ok(None);
         }
-        let Some(download) = &self.download else {
-            return Ok(None);
-        };
+        let download = &self.download;
         if download.size > MAX_PACKAGE_SIZE {
             return Err("FrpcPilot update package is too large".into());
         }
@@ -37,7 +35,7 @@ impl LatestRelease {
             .map_err(|error| error.to_string())?;
         let package = stage.path().join("package");
         http.download_to_file(
-            std::slice::from_ref(&download.url),
+            &[download.url.clone(), HttpClient::mirror_url(&download.url)],
             &package,
             download.size,
             |_, _| {},

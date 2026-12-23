@@ -4,8 +4,8 @@ on:
   push:
     branches: [master]
     tags: ['v*']
-  pull_request:
-    branches: [master]
+  # pull_request:
+  #   branches: [master]
 
 permissions:
   contents: read
@@ -33,11 +33,20 @@ jobs:
         shell: bash
     env:
       CARGO_INCREMENTAL: "0"
+      FRPCPILOT_UPDATE_PUBLIC_KEY: ${{ vars.FRPCPILOT_UPDATE_PUBLIC_KEY }}
 
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+
+      - name: Check the release update public key
+        if: github.ref_type == 'tag'
+        run: |
+          if [[ ! "$FRPCPILOT_UPDATE_PUBLIC_KEY" =~ ^[A-Za-z0-9_-]{43}$ ]]; then
+            echo 'Set FRPCPILOT_UPDATE_PUBLIC_KEY to the base64url Ed25519 public key.' >&2
+            exit 1
+          fi
 
       - name: Install Rust toolchain
         run: |
@@ -142,6 +151,12 @@ jobs:
           pattern: FrpcPilot-*
           merge-multiple: true
 
+      - name: Sign the GPUI update manifest
+        env:
+          FRPCPILOT_UPDATE_SIGNING_KEY: ${{ secrets.FRPCPILOT_UPDATE_SIGNING_KEY }}
+          FRPCPILOT_UPDATE_PUBLIC_KEY: ${{ vars.FRPCPILOT_UPDATE_PUBLIC_KEY }}
+        run: node scripts/sign-update-manifest.mjs "$RELEASE_TAG" release-assets release-notes.md manifest.json
+
       - name: Publish release with all platform packages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -178,3 +193,46 @@ jobs:
           gh release upload "$RELEASE_TAG" "${packages[@]}" --clobber
           # Existing v1 clients read /releases/latest/download/latest.json.
           gh release edit "$RELEASE_TAG" --notes-file release-notes.md --draft=false --latest=false
+
+      - name: Publish the signed GPUI update manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Verify public release bytes, including when this workflow is rerun.
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/frpcpilot-release.json"
+          jq -e --slurpfile release "$RUNNER_TEMP/frpcpilot-release.json" '
+            (.payload | fromjson | .packages | to_entries) as $packages
+            | $release[0] as $published
+            | ($published.draft == false and $published.prerelease == false)
+              and all($packages[]; . as $package | any($published.assets[];
+                .name == $package.key and .state == "uploaded" and .size == $package.value.size
+                and .digest == ("sha256:" + $package.value.sha256)))
+          ' manifest.json > /dev/null
+
+          channel="$(mktemp -d "$RUNNER_TEMP/frpcpilot-updates.XXXXXX")"
+          gh auth setup-git --hostname github.com
+          git -C "$channel" init --initial-branch=gpui-updates
+          git -C "$channel" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          if git -C "$channel" ls-remote --exit-code origin refs/heads/gpui-updates > /dev/null; then
+            git -C "$channel" pull --ff-only origin gpui-updates
+            previous="$(jq -er '.payload | fromjson | .version' "$channel/manifest.json")"
+            candidate="${RELEASE_TAG#v}"
+            if [[ "$previous" != "$candidate" && "$(printf '%s\n' "$previous" "$candidate" | sort -V | tail -1)" == "$previous" ]]; then
+              echo "The update channel already contains $previous."
+              exit 0
+            fi
+          else
+            result=$?
+            if [[ "$result" != 2 ]]; then
+              exit "$result"
+            fi
+          fi
+          cp manifest.json "$channel/manifest.json"
+          git -C "$channel" add manifest.json
+          if ! git -C "$channel" diff --cached --quiet; then
+            git -C "$channel" -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Publish FrpcPilot $RELEASE_TAG update manifest"
+            git -C "$channel" push origin HEAD:refs/heads/gpui-updates
+          fi

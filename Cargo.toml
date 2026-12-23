@@ -8,7 +8,7 @@ resolver = "3"
 
 [package]
 name = "frpcpilot"
-version = "2.1.0"
+version = "2.1.1"
 edition = "2024"
 description = "Frpc 可视化客户端（Rust + GPUI Kit 重写版）"
 authors = ["SparksFly"]

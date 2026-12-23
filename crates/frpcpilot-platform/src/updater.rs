@@ -1,17 +1,21 @@
-//! 检查 GitHub Releases 上已发布的 GPUI 安装包。
+//! Fetch and verify the signed GPUI update manifest.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use frpcpilot_core::HttpClient;
+use ring::signature::{ED25519, UnparsedPublicKey};
+use semver::Version;
+use serde::Deserialize;
 
 mod install;
 pub use install::StagedUpdate;
 
-use frpcpilot_core::HttpClient;
-use semver::Version;
-use serde::Deserialize;
-
 const RELEASES_PAGE: &str = "https://github.com/SparksFly91/FrpcPilot/releases";
-const RELEASES_API: &str =
-    "https://api.github.com/repos/SparksFly91/FrpcPilot/releases?per_page=30";
+const MANIFEST_URL: &str =
+    "https://raw.githubusercontent.com/SparksFly91/FrpcPilot/gpui-updates/manifest.json";
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
@@ -19,7 +23,13 @@ pub struct LatestRelease {
     pub version: String,
     pub notes: String,
     pub url: String,
-    download: Option<ReleaseDownload>,
+    download: ReleaseDownload,
+}
+
+#[derive(Deserialize)]
+struct ManifestPackage {
+    sha256: String,
+    size: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -30,20 +40,18 @@ struct ReleaseDownload {
 }
 
 #[derive(Deserialize)]
-struct GithubRelease {
-    tag_name: String,
-    body: Option<String>,
-    draft: bool,
-    prerelease: bool,
-    assets: Vec<GithubAsset>,
+struct SignedEnvelope {
+    payload: String,
+    signature: String,
 }
 
 #[derive(Deserialize)]
-struct GithubAsset {
-    name: String,
-    size: u64,
-    state: String,
-    digest: Option<String>,
+struct Manifest {
+    schema: u32,
+    channel: String,
+    version: Version,
+    notes: String,
+    packages: BTreeMap<String, ManifestPackage>,
 }
 
 fn version(value: &str) -> Result<Version, semver::Error> {
@@ -71,70 +79,90 @@ pub async fn check(http: &HttpClient, current: &str) -> Result<Option<LatestRele
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     let package = package_for(os, arch)
         .ok_or_else(|| format!("FrpcPilot release packages are unavailable for {os}/{arch}"))?;
+    let public_key = option_env!("FRPCPILOT_UPDATE_PUBLIC_KEY")
+        .filter(|key| !key.is_empty())
+        .ok_or("This build has no FrpcPilot update public key")?;
+    let public_key = URL_SAFE_NO_PAD
+        .decode(public_key)
+        .map_err(|_| "Invalid FrpcPilot update public key")?;
+    let public_key: [u8; 32] = public_key
+        .try_into()
+        .map_err(|_| "Invalid FrpcPilot update public key length")?;
 
-    let (releases, trusted) = match fetch_releases(http, RELEASES_API).await {
-        Ok(releases) => (releases, true),
-        Err(direct_error) => (
-            fetch_releases(http, &HttpClient::mirror_url(RELEASES_API))
-                .await
-                .map_err(|mirror_error| format!("{direct_error} (mirror: {mirror_error})"))?,
-            false,
-        ),
+    let direct = match fetch_manifest(http, MANIFEST_URL, &public_key).await {
+        Ok(manifest) => return select_update(manifest, &current, package),
+        Err(error) => error,
     };
-    let mut update = select_update(releases, &current, package);
-    if !trusted && let Some(release) = &mut update {
-        release.download = None;
+    let mirror = HttpClient::mirror_url(MANIFEST_URL);
+    let manifest = fetch_manifest(http, &mirror, &public_key)
+        .await
+        .map_err(|error| format!("{direct} (mirror: {error})"))?;
+    select_update(manifest, &current, package)
+}
+
+fn verify_manifest(bytes: &[u8], public_key: &[u8; 32]) -> Result<Manifest, String> {
+    let envelope: SignedEnvelope = serde_json::from_slice(bytes)
+        .map_err(|error| format!("Invalid signed update envelope: {error}"))?;
+    let signature = STANDARD
+        .decode(envelope.signature)
+        .map_err(|_| "Invalid update signature encoding")?;
+    UnparsedPublicKey::new(&ED25519, public_key)
+        .verify(envelope.payload.as_bytes(), &signature)
+        .map_err(|_| "Update manifest signature verification failed")?;
+
+    let manifest: Manifest = serde_json::from_str(&envelope.payload)
+        .map_err(|error| format!("Invalid update manifest: {error}"))?;
+    if manifest.schema != 1 || manifest.channel != "frpcpilot-gpui-stable" {
+        return Err("Unsupported update manifest schema or channel".into());
     }
-    Ok(update)
+    if manifest.version.major < 2
+        || !manifest.version.pre.is_empty()
+        || !manifest.version.build.is_empty()
+    {
+        return Err("Invalid stable GPUI version in update manifest".into());
+    }
+    Ok(manifest)
 }
 
 fn select_update(
-    releases: Vec<GithubRelease>,
+    manifest: Manifest,
     current: &Version,
     package: &str,
-) -> Option<LatestRelease> {
-    let (version, release) = releases
-        .into_iter()
-        .filter(|release| !release.draft && !release.prerelease)
-        .filter_map(|release| {
-            let version = Version::parse(release.tag_name.strip_prefix('v')?).ok()?;
-            let has_package = release
-                .assets
-                .iter()
-                .any(|asset| asset.name == package && asset.state == "uploaded" && asset.size > 0);
-            (version.major >= 2
-                && version.pre.is_empty()
-                && version.cmp_precedence(current).is_gt()
-                && has_package)
-                .then_some((version, release))
-        })
-        .max_by(|(left, _), (right, _)| left.cmp_precedence(right))?;
-
-    Some(LatestRelease {
-        version: release.tag_name,
-        notes: release.body.unwrap_or_default(),
-        url: format!("{RELEASES_PAGE}/tag/v{version}"),
-        download: release.assets.into_iter().find_map(|asset| {
-            let sha256 = asset.digest?.strip_prefix("sha256:")?.to_ascii_lowercase();
-            (asset.name == package
-                && asset.state == "uploaded"
-                && asset.size > 0
-                && sha256.len() == 64
-                && sha256.bytes().all(|byte| byte.is_ascii_hexdigit()))
-            .then(|| ReleaseDownload {
-                url: format!("{RELEASES_PAGE}/download/v{version}/{package}"),
-                sha256,
-                size: asset.size,
-            })
-        }),
-    })
+) -> Result<Option<LatestRelease>, String> {
+    if !manifest.version.cmp_precedence(current).is_gt() {
+        return Ok(None);
+    }
+    let asset = manifest
+        .packages
+        .get(package)
+        .ok_or_else(|| format!("Update manifest is missing {package}"))?;
+    if asset.size == 0
+        || asset.sha256.len() != 64
+        || !asset.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(format!("Invalid update package metadata for {package}"));
+    }
+    let version = format!("v{}", manifest.version);
+    Ok(Some(LatestRelease {
+        url: format!("{RELEASES_PAGE}/tag/{version}"),
+        download: ReleaseDownload {
+            url: format!("{RELEASES_PAGE}/download/{version}/{package}"),
+            sha256: asset.sha256.to_ascii_lowercase(),
+            size: asset.size,
+        },
+        notes: manifest.notes,
+        version,
+    }))
 }
 
-async fn fetch_releases(http: &HttpClient, endpoint: &str) -> Result<Vec<GithubRelease>, String> {
+async fn fetch_manifest(
+    http: &HttpClient,
+    endpoint: &str,
+    public_key: &[u8; 32],
+) -> Result<Manifest, String> {
     let mut response = http
         .raw()
         .get(endpoint)
-        .header("Accept", "application/vnd.github+json")
         .timeout(Duration::from_secs(12))
         .send()
         .await
@@ -143,85 +171,98 @@ async fn fetch_releases(http: &HttpClient, endpoint: &str) -> Result<Vec<GithubR
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
         if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
-            return Err("GitHub Releases response is too large".into());
+            return Err("Update manifest is too large".into());
         }
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes).map_err(|error| error.to_string())
+    verify_manifest(&bytes, public_key)
 }
 
 #[cfg(test)]
 mod tests {
+    use ring::signature::{Ed25519KeyPair, KeyPair as _};
+    use serde_json::json;
+
     use super::*;
 
     const WINDOWS: &str = "FrpcPilot-windows-x64.zip";
 
-    fn release(tag: &str, package: &str) -> GithubRelease {
-        GithubRelease {
-            tag_name: tag.into(),
-            body: Some("Release notes".into()),
-            draft: false,
-            prerelease: false,
-            assets: vec![GithubAsset {
-                name: package.into(),
-                state: "uploaded".into(),
-                size: 1,
-                digest: None,
-            }],
-        }
+    fn payload() -> serde_json::Value {
+        json!({
+            "schema": 1,
+            "channel": "frpcpilot-gpui-stable",
+            "version": "2.10.0",
+            "notes": "发布说明\n第二行",
+            "packages": { (WINDOWS): { "size": 123, "sha256": "b1".repeat(32) } }
+        })
+    }
+
+    fn signed(payload: &serde_json::Value) -> (serde_json::Value, [u8; 32]) {
+        let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let payload = payload.to_string();
+        let signature = STANDARD.encode(key.sign(payload.as_bytes()));
+        let envelope = json!({ "payload": payload, "signature": signature });
+        (envelope, key.public_key().as_ref().try_into().unwrap())
     }
 
     #[test]
-    fn chooses_newest_compatible_published_release_by_version() {
-        let mut draft = release("v2.13.0", WINDOWS);
-        draft.draft = true;
-        let mut prerelease = release("v2.12.0", WINDOWS);
-        prerelease.prerelease = true;
-        let mut pending = release("v2.11.0", WINDOWS);
-        pending.assets[0].state = "new".into();
-        let mut newest = release("v2.10.0", WINDOWS);
-        let digest = "b1".repeat(32);
-        newest.assets[0].digest = Some(format!("sha256:{digest}"));
-        let update = select_update(
-            vec![
-                release("v1.99.0", WINDOWS),
-                release("v2.9.0", WINDOWS),
-                prerelease,
-                newest,
-                release("v3.0.0-alpha.1", WINDOWS),
-                draft,
-                pending,
-                release("v2.14.0", "FrpcPilot-macos-arm64.dmg"),
-            ],
-            &version("2.0.0").unwrap(),
-            WINDOWS,
-        )
-        .unwrap();
+    fn selects_a_newer_signed_platform_update() {
+        let (envelope, key) = signed(&payload());
+        let manifest = verify_manifest(envelope.to_string().as_bytes(), &key).unwrap();
+        let update = select_update(manifest, &version("2.9.0").unwrap(), WINDOWS)
+            .unwrap()
+            .unwrap();
         assert_eq!(update.version, "v2.10.0");
-        assert_eq!(update.notes, "Release notes");
-        assert_eq!(update.url, format!("{RELEASES_PAGE}/tag/v2.10.0"));
-        let download = update.download.unwrap();
-        assert_eq!(download.sha256, digest);
+        assert_eq!(update.notes, "发布说明\n第二行");
+        assert_eq!(update.download.sha256, "b1".repeat(32));
+        assert_eq!(update.download.size, 123);
         assert_eq!(
-            download.url,
+            update.download.url,
             format!("{RELEASES_PAGE}/download/v2.10.0/{WINDOWS}")
         );
     }
 
     #[test]
-    fn ignores_current_and_legacy_releases() {
+    fn rejects_modified_payload_and_untrusted_signing_key() {
+        let (mut envelope, key) = signed(&payload());
+        let wrong_key = Ed25519KeyPair::from_seed_unchecked(&[8; 32]).unwrap();
         assert!(
-            select_update(
-                vec![
-                    release("v2.0.0+build.1", WINDOWS),
-                    release("v1.99.0", WINDOWS),
-                    release("nightly", WINDOWS),
-                ],
-                &version("2.0.0").unwrap(),
-                WINDOWS,
+            verify_manifest(
+                envelope.to_string().as_bytes(),
+                wrong_key.public_key().as_ref().try_into().unwrap()
             )
-            .is_none()
+            .is_err()
         );
+        envelope["payload"] = json!(
+            envelope["payload"]
+                .as_str()
+                .unwrap()
+                .replace("2.10.0", "2.11.0")
+        );
+        assert!(verify_manifest(envelope.to_string().as_bytes(), &key).is_err());
+    }
+
+    #[test]
+    fn rejects_other_channels_and_prereleases_and_prevents_downgrades() {
+        for (field, value) in [
+            ("channel", "other"),
+            ("version", "3.0.0-beta.1"),
+            ("version", "1.99.0"),
+        ] {
+            let mut payload = payload();
+            payload[field] = json!(value);
+            let (envelope, key) = signed(&payload);
+            assert!(verify_manifest(envelope.to_string().as_bytes(), &key).is_err());
+        }
+        let (envelope, key) = signed(&payload());
+        for current in ["2.10.0", "2.11.0"] {
+            let manifest = verify_manifest(envelope.to_string().as_bytes(), &key).unwrap();
+            assert!(
+                select_update(manifest, &version(current).unwrap(), WINDOWS)
+                    .unwrap()
+                    .is_none()
+            );
+        }
         assert!(same_version("v2.3.0", "2.3.0"));
         assert!(!same_version("bad", "bad"));
     }

@@ -1,13 +1,15 @@
 [package]
 name = "frpcpilot-platform"
-version = "2.1.0"
+version = "2.1.1"
 edition = "2024"
 description = "FrpcPilot 系统集成层（对话框、自启、单实例、更新）"
 publish = false
 
 [dependencies]
 frpcpilot-core = { path = "../frpcpilot-core" }
-semver = "1"
+base64 = "0.22"
+ring = "0.17"
+semver = { version = "1", features = ["serde"] }
 auto-launch = { workspace = true }
 open = { workspace = true }
 rfd = { workspace = true }

@@ -6,7 +6,7 @@
 
 下载 frpc、配置服务器、编排隧道、一键启动并实时查看日志，全部在同一个窗口里完成。
 
-[![Release](https://img.shields.io/badge/Release-v2.1.0-6366f1?style=flat-square)](https://github.com/SparksFly91/FrpcPilot/releases/tag/v2.1.0)
+[![Release](https://img.shields.io/badge/Release-v2.1.1-6366f1?style=flat-square)](https://github.com/SparksFly91/FrpcPilot/releases/tag/v2.1.1)
 [![License](https://img.shields.io/badge/License-Apache%202.0-6366f1?style=flat-square)](./LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=flat-square)](#-下载安装)
 [![GPUI Kit](https://img.shields.io/badge/GPUI%20Kit-1.0-6366f1?style=flat-square)](https://gpui-kit.com/)
@@ -92,7 +92,7 @@
 
 ## 📥 下载安装
 
-当前 GPUI 正式版为 **[v2.1.0](https://github.com/SparksFly91/FrpcPilot/releases/tag/v2.1.0)**。下载与你的系统匹配的安装包。
+当前 GPUI 正式版为 **[v2.1.1](https://github.com/SparksFly91/FrpcPilot/releases/tag/v2.1.1)**。下载与你的系统匹配的安装包。
 
 | 平台 | 安装包 | 启动方式 |
 | --- | --- | --- |
@@ -111,9 +111,9 @@ Windows 和 Linux 的数据随可执行文件所在目录保存，macOS 的数�
 
 ### 🔄 检查更新
 
-从 v2.0.3 开始，应用会在启动后检查 GitHub Releases，也可从标题栏或「设置 → 关于」手动检查。发现新版本时，应用会在后台下载当前平台的正式安装包，并核对 GitHub 官方 API 提供的 SHA-256。校验通过后，点击「重启并更新」即可原地替换程序。更新需要安装目录的写权限，重启时会停止正在运行的 frpc。
+采用签名清单的版本会在启动时检查更新，也可从标题栏或「设置 → 关于」手动检查。应用使用内置公钥验证清单签名，再在后台下载当前平台的安装包并核对清单中的 SHA-256。校验通过后，点击「重启并更新」即可原地替换程序。更新需要安装目录的写权限，重启时会停止正在运行的 frpc。
 
-旧版更新器、开发构建、自行打包的 AppImage，以及只能通过镜像获取版本信息时，可使用更新弹窗的发行页链接手动下载安装。[发行历史](https://github.com/SparksFly91/FrpcPilot/releases)
+已安装 v2.1.0 或更早 GPUI 版本的用户，可以从发行页手动升级到 v2.1.1，接入签名更新渠道。自行打包的 AppImage 也可通过发行页手动安装。[发行历史](https://github.com/SparksFly91/FrpcPilot/releases)
 
 ***
 
@@ -142,7 +142,7 @@ cargo test --locked --workspace
 cargo build --locked --release
 ```
 
-只验证更新检查时，可运行 `cargo test --locked -p frpcpilot-platform updater::tests`，覆盖版本比较、平台安装包匹配和草稿、预发行版及旧版过滤。
+只验证更新检查时，可运行 `cargo test --locked -p frpcpilot-platform updater::tests`，覆盖签名验证、版本比较和平台安装包匹配。
 
 ### 📁 项目结构
 
@@ -162,11 +162,11 @@ FrpcPilot/
 
 ### 📦 三平台构建与发布
 
-推送到 `master` 或向 `master` 提交 PR 会触发 Windows x64、macOS Apple Silicon 和 Linux x64 构建。构建产物可在对应 Actions 运行页面的 **Artifacts** 下载。[Build FrpcPilot GPUI](.github/workflows/build-gpui.yml)
+推送到 `master` 会触发 Windows x64、macOS Apple Silicon 和 Linux x64 构建。构建产物可在对应 Actions 运行页面的 **Artifacts** 下载。[Build FrpcPilot GPUI](.github/workflows/build-gpui.yml)
 
 推送 `v*` 标签时，工作流会在三个平台全部构建成功后自动发布。发布前，请在更新日志中添加与 `Cargo.toml` 版本一致的 `## vX.Y.Z（日期）` 小节。工作流会提取该小节作为发行说明，并上传安装包。[更新日志](docs/CHANGELOG.md) · [GitHub Releases](https://github.com/SparksFly91/FrpcPilot/releases)
 
-Tauri v1 的自动更新沿用原有的 `Latest` 发行渠道。
+发布工作流会将 GPUI v2 的签名清单推送到独立的 `gpui-updates` 分支。首次发布前需配置 Ed25519 签名密钥和公钥。Tauri v1 沿用原有的 `Latest` 发行渠道。[签名更新配置](docs/签名更新配置.md)
 
 ***
 
