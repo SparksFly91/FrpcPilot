@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 2 || ! -x "$1" ]]; then
-  echo "Usage: $0 /path/to/release/frpcpilot /path/to/output" >&2
+if [[ $# -lt 2 || $# -gt 3 || ! -x "$1" ]]; then
+  echo "Usage: $0 /path/to/release/frpcpilot /path/to/output [arch]" >&2
   exit 2
+fi
+
+arch="${3:-$(uname -m)}"
+if ! lipo -archs "$1" | tr ' ' '\n' | grep -qx "$arch"; then
+  echo "Expected a $arch binary, got: $(lipo -archs "$1")" >&2
+  exit 1
 fi
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -51,4 +57,4 @@ EOF
 
 hdiutil create -volname 'Install FrpcPilot' -srcfolder "$image_root" -format UDZO "$staging/FrpcPilot.dmg"
 hdiutil verify "$staging/FrpcPilot.dmg"
-mv -f "$staging/FrpcPilot.dmg" "$output/FrpcPilot-macos-$(uname -m).dmg"
+mv -f "$staging/FrpcPilot.dmg" "$output/FrpcPilot-macos-$arch.dmg"
