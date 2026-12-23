@@ -17,10 +17,18 @@ use tokio::time::timeout;
 use crate::config::generate_frpc_config;
 use crate::models::{ProbeAuth, ProbeConnection, ProbeReason, ProbeTcp, Server, ServerTestResult};
 
-const TCP_TIMEOUT: Duration = Duration::from_secs(3);
+pub(crate) const TCP_TIMEOUT: Duration = Duration::from_secs(3);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const MAX_LINE: usize = 8192;
+
+/// Checks whether a TCP connection can be established within the deadline.
+pub async fn test_local_tcp(host: &str, port: u16) -> ProbeTcp {
+    match timeout(TCP_TIMEOUT, TcpStream::connect((host, port))).await {
+        Ok(Ok(_)) => ProbeTcp::Passed,
+        _ => ProbeTcp::Failed,
+    }
+}
 
 pub struct ProbeClient {
     pub version: String,
@@ -138,16 +146,8 @@ impl ServerProbe {
                 .trim()
                 .trim_start_matches('[')
                 .trim_end_matches(']');
-            let connected = matches!(
-                timeout(TCP_TIMEOUT, TcpStream::connect((addr, server.port as u16))).await,
-                Ok(Ok(_))
-            );
-            result.tcp_probe = if connected {
-                ProbeTcp::Passed
-            } else {
-                ProbeTcp::Failed
-            };
-            if connected {
+            result.tcp_probe = test_local_tcp(addr, server.port as u16).await;
+            if result.tcp_probe == ProbeTcp::Passed {
                 result.connection = ProbeConnection::Reachable;
             }
         }

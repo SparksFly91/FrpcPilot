@@ -367,6 +367,53 @@ pub struct FrpcStatus {
     pub pid: Option<u32>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub enum Registration {
+    #[default]
+    Unknown,
+    Waiting,
+    Registered,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum Failure {
+    ServerConnection,
+    Authentication,
+    Session,
+    PortConflict,
+    PortUnavailable,
+    PortDenied,
+    HealthCheck,
+    Registration,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TunnelSummary {
+    pub started: String,
+    pub version: String,
+    pub name: String,
+    pub registration: Option<Registration>,
+    pub failure: Option<Failure>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub enum FrpcLogDetail {
+    Connection {
+        endpoint: String,
+        protocol: String,
+        tls_enabled: bool,
+        version: String,
+    },
+    Diagnosis {
+        summary: TunnelSummary,
+        local_endpoint: Option<String>,
+        local_tcp: ProbeTcp,
+        addresses: Vec<String>,
+        connect_targets: Vec<String>,
+    },
+}
+
 /// Frpc 实时日志事件（通过 `frpc-log` 事件推送）
 #[derive(Debug, Clone, Serialize)]
 pub struct FrpcLogEvent {
@@ -378,6 +425,8 @@ pub struct FrpcLogEvent {
     pub source: String,
     /// 日志内容
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<FrpcLogDetail>,
 }
 
 /// Frpc 进程退出事件（通过 `frpc-exit` 事件推送）

@@ -1,3 +1,9 @@
+mod diagnostics;
+mod status;
+#[cfg(test)]
+#[path = "runner/status_tests.rs"]
+mod status_tests;
+
 use std::collections::VecDeque;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -15,9 +21,16 @@ use tokio::process::{Child, Command};
 use tokio::sync::{oneshot, watch};
 
 use crate::StoragePaths;
-use crate::config::{generate_frpc_config, load_enabled_config};
+use crate::config::{generate_config, load_enabled_config};
+pub use crate::models::{Failure, Registration};
 use crate::models::{FrpDownload, FrpcExitEvent, FrpcLogEvent, FrpcStatus};
 use crate::repo::current_platform;
+use diagnostics::{Diagnosis, DiagnosisChecks};
+use status::{Admin, LogAttribution, Redactor, Run, StatusResponse, attribute};
+pub use status::{
+    MissingAddress, PendingChanges, RunConfig, TunnelDiagnostic, TunnelRun, TunnelStatus,
+    configured_address,
+};
 
 pub const LOG_LIMIT: usize = 5000;
 const LINE_LIMIT: usize = 16 * 1024;
@@ -32,6 +45,8 @@ pub enum StartError {
     ClientUnavailable,
     #[error("No server is enabled")]
     ServerMissing,
+    #[error("No frpc run is available to restart")]
+    NotRunning,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -41,7 +56,7 @@ pub enum StartError {
 }
 
 #[derive(Clone, Default)]
-pub struct FrpcRunner(Arc<Mutex<State>>);
+pub struct FrpcRunner(Arc<Mutex<State>>, Arc<tokio::sync::Mutex<()>>);
 
 #[derive(Default)]
 struct State {
@@ -50,6 +65,9 @@ struct State {
     exit: Option<FrpcExitEvent>,
     logs: VecDeque<FrpcLogEvent>,
     cursor: u64,
+    tunnel_revision: u64,
+    last_run: Option<Run>,
+    restart: Option<Restart>,
 }
 
 struct Active {
@@ -57,6 +75,38 @@ struct Active {
     status: FrpcStatus,
     stop: Option<oneshot::Sender<()>>,
     done: watch::Receiver<()>,
+    run: Run,
+    applying: bool,
+    ready: bool,
+    started_at: tokio::time::Instant,
+    status_requests: watch::Sender<()>,
+    session: u64,
+}
+
+struct Restart {
+    download_id: i64,
+    previous: Arc<RunConfig>,
+    progress: RestartProgress,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RestartProgress {
+    Applying,
+    StartFailed(String),
+    Exited {
+        code: Option<i32>,
+        failure: Option<Failure>,
+        detail: Option<String>,
+    },
+    Timeout,
+}
+
+pub struct TunnelSnapshot {
+    pub running: Option<TunnelRun>,
+    pub baseline: Option<Arc<RunConfig>>,
+    pub restart: Option<RestartProgress>,
+    pub diagnostics: Option<Arc<RunConfig>>,
+    pub exit_failure: Option<Failure>,
 }
 
 pub struct Snapshot {
@@ -88,6 +138,49 @@ fn usable_path(paths: &StoragePaths, record: &FrpDownload) -> Option<PathBuf> {
 }
 
 impl FrpcRunner {
+    pub fn tunnel_revision(&self) -> u64 {
+        self.0.lock().tunnel_revision
+    }
+
+    pub fn refresh_tunnel_status(&self) {
+        if let Some(active) = &self.0.lock().active {
+            active.status_requests.send_replace(());
+        }
+    }
+
+    pub fn tunnel_snapshot(&self) -> TunnelSnapshot {
+        let state = self.0.lock();
+        let active = state.active.as_ref().filter(|active| active.stop.is_some());
+        let running = active.map(|active| active.run.state.clone());
+        let baseline = state
+            .restart
+            .as_ref()
+            .map(|restart| restart.previous.clone())
+            .or_else(|| running.as_ref().map(|run| run.config.clone()));
+        TunnelSnapshot {
+            baseline,
+            diagnostics: running
+                .as_ref()
+                .map(|run| run.config.clone())
+                .or_else(|| state.last_run.as_ref().map(|run| run.state.config.clone())),
+            running,
+            restart: state
+                .restart
+                .as_ref()
+                .map(|restart| restart.progress.clone()),
+            exit_failure: state.last_run.as_ref().and_then(|run| run.failure),
+        }
+    }
+
+    pub fn tunnel_diagnostic(&self, id: i64) -> Option<TunnelDiagnostic> {
+        let state = self.0.lock();
+        if let Some(active) = &state.active {
+            active.run.diagnostic(id, active.stop.is_some())
+        } else {
+            state.last_run.as_ref()?.diagnostic(id, false)
+        }
+    }
+
     pub fn snapshot(&self, after: u64) -> Snapshot {
         let state = self.0.lock();
         let pending = state
@@ -131,6 +224,56 @@ impl FrpcRunner {
         paths: &StoragePaths,
         download_id: i64,
     ) -> Result<(), StartError> {
+        let _operation = self.1.lock().await;
+        self.start_inner(pool, paths, download_id, false).await
+    }
+
+    pub async fn restart(&self, pool: &SqlitePool, paths: &StoragePaths) -> Result<(), StartError> {
+        let _operation = self.1.lock().await;
+        let download_id = {
+            let mut state = self.0.lock();
+            if state.closing {
+                return Err(StartError::Closing);
+            }
+            if let Some(restart) = &mut state.restart {
+                if restart.progress == RestartProgress::Applying {
+                    return Err(StartError::Running);
+                }
+                restart.progress = RestartProgress::Applying;
+            } else if let Some(active) = &state.active {
+                state.restart = Some(Restart {
+                    download_id: active.download_id,
+                    previous: active.run.state.config.clone(),
+                    progress: RestartProgress::Applying,
+                });
+            } else {
+                return Err(StartError::NotRunning);
+            }
+            state.tunnel_revision += 1;
+            state.restart.as_ref().expect("restart was set").download_id
+        };
+        self.request_stop(false).await;
+        let result = self.start_inner(pool, paths, download_id, true).await;
+        if let Err(error) = &result {
+            let message = error.to_string();
+            let mut state = self.0.lock();
+            if let Some(restart) = state.restart.as_mut() {
+                restart.progress = RestartProgress::StartFailed(message.clone());
+            }
+            state.tunnel_revision += 1;
+            drop(state);
+            self.report_start_error(message);
+        }
+        result
+    }
+
+    async fn start_inner(
+        &self,
+        pool: &SqlitePool,
+        paths: &StoragePaths,
+        download_id: i64,
+        applying: bool,
+    ) -> Result<(), StartError> {
         check_start(&self.0.lock())?;
         let (os, arch) = current_platform();
         let mut tx = pool.begin().await?;
@@ -152,7 +295,18 @@ impl FrpcRunner {
 
         let run_dir = paths.run();
         let config_dir = run_dir.clone();
-        let config = generate_frpc_config(&server, &tunnels);
+        let mut record = record;
+        let actual_version = if record.source == "import" {
+            read_version(&executable).await
+        } else {
+            Some(record.version.clone())
+        };
+        let admin = actual_version.as_deref().and_then(Admin::for_version);
+        if let Some(version) = actual_version {
+            record.version = version;
+        }
+        let config = generate_config(&server, &tunnels, admin.as_ref().map(Admin::config));
+        let loaded = Arc::new(RunConfig::new(&server.addr, &tunnels));
         let config_path =
             tokio::task::spawn_blocking(move || write_config(&config_dir, &config)).await??;
         let log = OpenOptions::new()
@@ -168,32 +322,48 @@ impl FrpcRunner {
         command.arg("-c").arg(&config_path).current_dir(run_dir);
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        let mut secrets: Vec<String> = server
-            .token
-            .into_iter()
-            .chain(tunnels.into_iter().flat_map(|tunnel| {
+        let credentials = admin.as_ref().map(|admin| admin.config().2.to_owned());
+        let redactor = Redactor::new(server.token.iter().cloned().chain(credentials).chain(
+            tunnels.into_iter().flat_map(|tunnel| {
                 [tunnel.secret_key, tunnel.load_balancer_group_key]
                     .into_iter()
                     .flatten()
-            }))
-            .filter(|value| !value.trim().is_empty())
-            .map(|value| value.trim().to_owned())
-            .collect();
-        secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
-        self.launch(command, record, executable, config_path, log, secrets)
+            }),
+        ));
+        let run = Run::new(
+            loaded,
+            now().unwrap_or_default(),
+            record.version.clone(),
+            redactor,
+            admin.is_some(),
+        );
+        let connection = run.connection_log(&server);
+        self.launch(
+            command,
+            (record.id, executable),
+            config_path,
+            log,
+            (run, admin, Some(connection)),
+            applying,
+        )
     }
 
     fn launch(
         &self,
         mut command: Command,
-        record: FrpDownload,
-        executable: PathBuf,
+        client: (i64, PathBuf),
         config: TempPath,
         log: File,
-        secrets: Vec<String>,
+        (run, mut admin, connection): (Run, Option<Admin>, Option<FrpcLogEvent>),
+        applying: bool,
     ) -> Result<(), StartError> {
+        let (download_id, executable) = client;
         let mut state = self.0.lock();
         check_start(&state)?;
+        // frpc must bind the selected port itself. Keep it reserved until spawn.
+        if let Some(admin) = &mut admin {
+            drop(admin.listener.take());
+        }
         let process = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -202,10 +372,17 @@ impl FrpcRunner {
             .spawn()?;
         let (stop, stop_requested) = oneshot::channel();
         let (done, finished) = watch::channel(());
-        let version = record.version;
+        let (status_requests, requests) = watch::channel(());
+        let version = run.version.clone();
+        let redactor = run.redactor.clone();
         state.exit = None;
+        state.last_run = None;
+        if !applying {
+            state.restart = None;
+        }
+        state.tunnel_revision += 1;
         state.active = Some(Active {
-            download_id: record.id,
+            download_id,
             status: FrpcStatus {
                 running: true,
                 pid: process.id(),
@@ -215,12 +392,25 @@ impl FrpcRunner {
             },
             stop: Some(stop),
             done: finished,
+            run,
+            applying,
+            ready: false,
+            started_at: tokio::time::Instant::now(),
+            status_requests,
+            session: 0,
         });
         drop(state);
         let runner = self.clone();
         tokio::spawn(async move {
             runner
-                .supervise(process, stop_requested, version, config, log, &secrets)
+                .supervise(
+                    process,
+                    stop_requested,
+                    version,
+                    config,
+                    log,
+                    (admin, redactor, requests, connection),
+                )
                 .await;
             drop(done);
         });
@@ -228,7 +418,12 @@ impl FrpcRunner {
     }
 
     pub async fn stop(&self) {
+        let _operation = self.1.lock().await;
         self.request_stop(false).await;
+        let mut state = self.0.lock();
+        if state.restart.take().is_some() {
+            state.tunnel_revision += 1;
+        }
     }
 
     pub async fn shutdown(&self) {
@@ -242,10 +437,13 @@ impl FrpcRunner {
             let Some(active) = state.active.as_mut() else {
                 return;
             };
-            if let Some(stop) = active.stop.take() {
+            let stop = active.stop.take();
+            let done = active.done.clone();
+            if let Some(stop) = stop {
+                state.tunnel_revision += 1;
                 let _ = stop.send(());
             }
-            active.done.clone()
+            done
         };
         let _ = done.changed().await;
     }
@@ -257,35 +455,87 @@ impl FrpcRunner {
         version: String,
         config: TempPath,
         log: File,
-        secrets: &[String],
+        (admin, redactor, requests, connection): (
+            Option<Admin>,
+            Redactor,
+            watch::Receiver<()>,
+            Option<FrpcLogEvent>,
+        ),
     ) {
         let mut stdout = LogPipe::new(process.stdout.take().expect("piped stdout"), "stdout");
         let mut stderr = LogPipe::new(process.stderr.take().expect("piped stderr"), "stderr");
         let mut disk = Some(log);
+        let mut checks = DiagnosisChecks::default();
         self.record(
             system_event("INFO", format!("Started frpc {version}")),
             &mut disk,
         )
         .await;
-        tokio::pin!(stop_requested);
+        if let Some(event) = connection {
+            self.record(event, &mut disk).await;
+        }
+        let next_status = self.next_status(admin.as_ref(), requests);
+        let startup_grace = tokio::time::sleep(Duration::from_secs(1));
+        let apply_deadline = tokio::time::sleep(Duration::from_secs(25));
+        tokio::pin!(stop_requested, next_status, apply_deadline, startup_grace);
+        let mut timed_out = false;
+        let mut grace_elapsed = false;
         let (stopped, exit) = loop {
             tokio::select! {
                 biased;
                 _ = &mut stop_requested => break (true, process.kill().await.map(|()| None)),
                 exit = process.wait() => break (false, exit.map(|status| status.code())),
-                line = stdout.next(), if stdout.open => self.pipe_event(line, stdout.source, secrets, &mut disk).await,
-                line = stderr.next(), if stderr.open => self.pipe_event(line, stderr.source, secrets, &mut disk).await,
+                (session, response, requests) = &mut next_status => {
+                    next_status.set(self.next_status(admin.as_ref(), requests));
+                    checks.extend(self.update_tunnels(session, response));
+                }
+                Some(diagnosis) = checks.next(), if !checks.is_empty() => {
+                    self.record_diagnosis(diagnosis, &mut disk).await;
+                }
+                _ = &mut startup_grace, if !grace_elapsed => {
+                    grace_elapsed = true;
+                    confirm_restart(&mut self.0.lock());
+                }
+                _ = &mut apply_deadline, if !timed_out => {
+                    timed_out = true;
+                    let mut state = self.0.lock();
+                    if state.active.as_ref().is_some_and(|active| active.applying)
+                        && let Some(restart) = &mut state.restart
+                    {
+                        restart.progress = RestartProgress::Timeout;
+                        state.tunnel_revision += 1;
+                    }
+                }
+                line = stdout.next(), if stdout.open => self.pipe_event(line, stdout.source, (&redactor, admin.as_ref()), &mut disk, &mut checks).await,
+                line = stderr.next(), if stderr.open => self.pipe_event(line, stderr.source, (&redactor, admin.as_ref()), &mut disk, &mut checks).await,
             }
         };
+        {
+            let mut state = self.0.lock();
+            if let Some(active) = &mut state.active {
+                active.stop.take();
+            }
+            state.tunnel_revision += 1;
+        }
         // The pipes may still contain the last lines after the OS has reaped the process.
         let _ = tokio::time::timeout(Duration::from_millis(100), async {
             while stdout.open || stderr.open {
                 tokio::select! {
-                    line = stdout.next(), if stdout.open => self.pipe_event(line, stdout.source, secrets, &mut disk).await,
-                    line = stderr.next(), if stderr.open => self.pipe_event(line, stderr.source, secrets, &mut disk).await,
+                    line = stdout.next(), if stdout.open => self.pipe_event(line, stdout.source, (&redactor, admin.as_ref()), &mut disk, &mut checks).await,
+                    line = stderr.next(), if stderr.open => self.pipe_event(line, stderr.source, (&redactor, admin.as_ref()), &mut disk, &mut checks).await,
                 }
             }
         }).await;
+        if !stopped {
+            // A fatal login failure can emit diagnoses just before frpc exits.
+            let deadline = tokio::time::Instant::now() + crate::probe::TCP_TIMEOUT;
+            while let Ok(Some(diagnosis)) = tokio::time::timeout_at(deadline, checks.next()).await {
+                self.record_diagnosis(diagnosis, &mut disk).await;
+            }
+        }
+        for diagnosis in checks.finish() {
+            self.record_diagnosis(diagnosis, &mut disk).await;
+        }
         let (reason, code, level, message) = match exit {
             Ok(_) if stopped => ("stopped", None, "INFO", "Frpc stopped".to_owned()),
             Ok(code) => (
@@ -316,22 +566,152 @@ impl FrpcRunner {
             code,
             version: Some(version),
         });
-        state.active = None;
+        if let Some(active) = state.active.take() {
+            if active.applying
+                && !stopped
+                && let Some(restart) = &mut state.restart
+            {
+                restart.progress = RestartProgress::Exited {
+                    code,
+                    failure: active.run.failure,
+                    detail: active.run.last_error.clone(),
+                };
+            }
+            let mut run = active.run;
+            run.state.statuses.clear();
+            if stopped {
+                run.failure = None;
+            }
+            state.last_run = Some(run);
+        }
+        state.tunnel_revision += 1;
+    }
+
+    async fn next_status(
+        &self,
+        admin: Option<&Admin>,
+        mut requests: watch::Receiver<()>,
+    ) -> (u64, Option<StatusResponse>, watch::Receiver<()>) {
+        if let Some(admin) = admin {
+            while requests.changed().await.is_ok() {
+                // Login and its proxy responses usually arrive as one burst.
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                requests.borrow_and_update();
+                let session = self
+                    .0
+                    .lock()
+                    .active
+                    .as_ref()
+                    .filter(|active| {
+                        active.stop.is_some()
+                            && active.ready
+                            && !active.run.state.statuses.is_empty()
+                    })
+                    .map(|active| (active.session, active.run.admin_ready));
+                if let Some((session, admin_ready)) = session {
+                    let response = if admin_ready {
+                        admin.status().await
+                    } else {
+                        None
+                    };
+                    return (session, response, requests);
+                }
+            }
+        }
+        std::future::pending().await
+    }
+
+    fn update_tunnels(&self, session: u64, response: Option<StatusResponse>) -> Vec<Diagnosis> {
+        let mut state = self.0.lock();
+        let Some(active) = state
+            .active
+            .as_mut()
+            .filter(|active| active.stop.is_some() && active.ready && active.session == session)
+        else {
+            return Vec::new();
+        };
+        let (changed, diagnoses) = active.run.update(response);
+        if changed {
+            state.tunnel_revision += 1;
+        }
+        diagnoses
     }
 
     async fn pipe_event(
         &self,
         line: io::Result<Option<String>>,
         source: &'static str,
-        secrets: &[String],
+        (redactor, admin): (&Redactor, Option<&Admin>),
         log: &mut Option<File>,
+        checks: &mut DiagnosisChecks,
     ) {
         match line {
             Ok(Some(line)) => {
-                let event = parse_log(&line, source, secrets);
-                if !event.message.is_empty() {
-                    self.record(event, log).await;
+                let mut event = parse_log(&line, source);
+                if event.message.is_empty() {
+                    return;
                 }
+                let message = std::mem::take(&mut event.message);
+                event.message = redactor.redact(&message);
+                let attribution = attribute(&event.level, &message);
+                if matches!(attribution, LogAttribution::Poll) {
+                    return;
+                }
+                {
+                    let mut state = self.0.lock();
+                    if let Some(active) = &mut state.active {
+                        if (!matches!(attribution, LogAttribution::StartupError) || !active.ready)
+                            && active.run.log(&attribution, &event)
+                        {
+                            active.status_requests.send_replace(());
+                        }
+                        match attribution {
+                            LogAttribution::Login if active.stop.is_some() => {
+                                active.ready = true;
+                                active.session += 1;
+                                active.run.connecting = false;
+                                active.status_requests.send_replace(());
+                                if active.run.failure.take().is_some() {
+                                    active.run.last_error = None;
+                                    active.run.update(None);
+                                    state.tunnel_revision += 1;
+                                }
+                                confirm_restart(&mut state);
+                            }
+                            LogAttribution::AdminReady(address) => {
+                                active.run.admin_ready =
+                                    admin.is_some_and(|admin| admin.listens_on(address));
+                                if active.run.admin_ready && active.ready {
+                                    active.status_requests.send_replace(());
+                                }
+                            }
+                            LogAttribution::Connecting => {
+                                active.ready = false;
+                                active.run.connecting = true;
+                                if active.run.update(admin.map(|_| StatusResponse::new())).0 {
+                                    state.tunnel_revision += 1;
+                                }
+                            }
+                            LogAttribution::Session(failure) => {
+                                active.ready = false;
+                                active.run.failure = Some(failure);
+                                active.run.last_error = Some(event.message.clone());
+                                let (changed, events) = active.run.update(None);
+                                checks.extend(events);
+                                if changed {
+                                    state.tunnel_revision += 1;
+                                }
+                            }
+                            LogAttribution::StartupError => {
+                                if !active.ready && active.run.failure.is_none() {
+                                    active.run.last_error = Some(event.message.clone());
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                self.record(event, log).await;
             }
             Ok(None) => {}
             Err(error) => {
@@ -342,6 +722,13 @@ impl FrpcRunner {
                 .await
             }
         }
+    }
+
+    async fn record_diagnosis(&self, (id, event): (i64, FrpcLogEvent), disk: &mut Option<File>) {
+        if let Some(active) = self.0.lock().active.as_mut() {
+            active.run.record_diagnosis(id, &event);
+        }
+        self.record(event, disk).await;
     }
 
     async fn record(&self, event: FrpcLogEvent, disk: &mut Option<File>) {
@@ -371,6 +758,43 @@ impl FrpcRunner {
         state.logs.push_back(event);
         state.cursor += 1;
     }
+}
+
+fn confirm_restart(state: &mut State) {
+    if let Some(active) = &mut state.active
+        && active.applying
+        && active.ready
+        && active.stop.is_some()
+        && active.started_at.elapsed() >= Duration::from_secs(1)
+    {
+        active.applying = false;
+        state.restart = None;
+        state.tunnel_revision += 1;
+    }
+}
+
+async fn read_version(executable: &Path) -> Option<String> {
+    let mut command = Command::new(executable);
+    command
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    let mut child = command.spawn().ok()?;
+    let mut stdout = LogPipe::new(child.stdout.take()?, "stdout");
+    tokio::time::timeout(Duration::from_secs(2), async {
+        let version = stdout.next().await.ok()??;
+        if child.wait().await.ok()?.success() {
+            crate::frp_release::normalize_version(&version)
+        } else {
+            None
+        }
+    })
+    .await
+    .ok()?
 }
 
 fn check_start(state: &State) -> Result<(), StartError> {
@@ -438,10 +862,10 @@ impl<R: AsyncRead + Unpin> LogPipe<R> {
     }
 
     fn take_line(&mut self) -> String {
-        let mut line = String::from_utf8_lossy(&self.buffer).into_owned();
+        let line = String::from_utf8_lossy(&self.buffer).into_owned();
         self.buffer.clear();
         if std::mem::take(&mut self.truncated) {
-            line.push('…');
+            return "[frpc log line omitted because it exceeded the size limit]".into();
         }
         line
     }
@@ -478,13 +902,15 @@ fn strip_ansi(line: &str) -> String {
     clean
 }
 
-fn parse_log(line: &str, source: &str, secrets: &[String]) -> FrpcLogEvent {
+fn parse_log(line: &str, source: &str) -> FrpcLogEvent {
     let clean = strip_ansi(line);
     let clean = clean.trim();
     let mut time = None;
     let mut text = clean;
     if let Some((date, rest)) = clean.get(..19).zip(clean.get(19..))
-        && NaiveDateTime::parse_from_str(date, "%Y-%m-%d %H:%M:%S").is_ok()
+        && ["%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S"]
+            .iter()
+            .any(|format| NaiveDateTime::parse_from_str(date, format).is_ok())
     {
         let suffix = rest
             .strip_prefix('.')
@@ -507,15 +933,12 @@ fn parse_log(line: &str, source: &str, secrets: &[String]) -> FrpcLogEvent {
             break;
         }
     }
-    let mut message = text.to_owned();
-    for secret in secrets {
-        message = message.replace(secret, "[redacted]");
-    }
     FrpcLogEvent {
         time: time.or_else(now),
         level: level.into(),
-        message,
+        message: text.to_owned(),
         source: source.into(),
+        detail: None,
     }
 }
 
@@ -529,6 +952,7 @@ fn system_event(level: &str, message: String) -> FrpcLogEvent {
         level: level.into(),
         message,
         source: "system".into(),
+        detail: None,
     }
 }
 
@@ -541,12 +965,15 @@ mod tests {
         let message = parse_log(
             "2026-12-18 12:00:01.234 \u{1b}[33m[W]\u{1b}[0m [service.go:50] login token=dummy-secret\r\n",
             "stdout",
-            &["dummy-secret".into()],
         );
+        let redactor = Redactor::new(["dummy-secret".into()]);
         assert_eq!(message.time.as_deref(), Some("2026-12-18 12:00:01.234"));
         assert_eq!(message.level, "WARN");
-        assert_eq!(message.message, "[service.go:50] login token=[redacted]");
-        assert_eq!(parse_log("standard error", "stderr", &[]).level, "ERROR");
+        assert_eq!(
+            redactor.redact(&message.message),
+            "[service.go:50] login token=[redacted]"
+        );
+        assert_eq!(parse_log("standard error", "stderr").level, "ERROR");
     }
 
     #[test]
@@ -611,11 +1038,21 @@ mod tests {
         runner
             .launch(
                 command,
-                record,
-                executable,
+                (record.id, executable),
                 config,
                 disk,
-                vec!["dummy-secret".into()],
+                (
+                    Run::new(
+                        Arc::new(RunConfig::new("localhost", &[])),
+                        now().unwrap(),
+                        record.version,
+                        Redactor::new(["dummy-secret".into()]),
+                        false,
+                    ),
+                    None,
+                    None,
+                ),
+                false,
             )
             .unwrap();
         config_path
@@ -629,6 +1066,71 @@ mod tests {
         })
         .await
         .expect("runner did not publish the expected state");
+    }
+
+    #[tokio::test]
+    async fn status_requests_wait_for_a_signal_and_coalesce_a_burst() {
+        let dir = tempfile::tempdir().unwrap();
+        let runner = FrpcRunner::default();
+        fixture(&runner, dir.path(), "wait");
+        {
+            let mut state = runner.0.lock();
+            let active = state.active.as_mut().unwrap();
+            active.ready = true;
+            active.run.admin_ready = true;
+            active.run.state.statuses.insert(1, TunnelStatus::default());
+        }
+        let mut admin = Admin::for_version("v0.61.1").unwrap();
+        let listener = admin.listener.take().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+        let (trigger, requests) = watch::channel(());
+        let response = runner.next_status(Some(&admin), requests);
+        tokio::pin!(response);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), &mut response)
+                .await
+                .is_err()
+        );
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            assert_eq!(line, "GET /api/status HTTP/1.1\r\n");
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                .await
+                .unwrap();
+            listener
+        });
+        for _ in 0..3 {
+            trigger.send_replace(());
+        }
+        let (_, result, requests) = tokio::time::timeout(Duration::from_secs(2), &mut response)
+            .await
+            .unwrap();
+        assert!(result.is_some());
+        let listener = server.await.unwrap();
+        let next = runner.next_status(Some(&admin), requests);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), next)
+                .await
+                .is_err()
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), listener.accept())
+                .await
+                .is_err()
+        );
+        runner.stop().await;
     }
 
     #[tokio::test]

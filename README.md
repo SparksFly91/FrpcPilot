@@ -6,7 +6,7 @@
 
 下载 frpc、配置服务器、编排隧道、一键启动并实时查看日志，全部在同一个窗口里完成。
 
-[![Release](https://img.shields.io/badge/Release-v2.1.1-6366f1?style=flat-square)](https://github.com/SparksFly91/FrpcPilot/releases/tag/v2.1.1)
+[![Release](https://img.shields.io/badge/Release-v2.2.0-6366f1?style=flat-square)](https://github.com/SparksFly91/FrpcPilot/releases/tag/v2.2.0)
 [![License](https://img.shields.io/badge/License-Apache%202.0-6366f1?style=flat-square)](./LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=flat-square)](#-下载安装)
 [![GPUI Kit](https://img.shields.io/badge/GPUI%20Kit-1.0-6366f1?style=flat-square)](https://gpui-kit.com/)
@@ -79,9 +79,9 @@
 
 ## ✨ 功能特性
 
-- **📊 仪表盘与侧栏**　查看服务器与隧道数量、系统信息和资源占用。选择 frpc 版本后可一键启动或停止，实时日志支持清空。
+- **📊 仪表盘与侧栏**　查看服务器与隧道数量、系统信息和资源占用。选择 frpc 版本后可一键启动或停止，实时日志显示连接信息与脱敏诊断摘要，支持清空。
 - **🖥️ 服务器管理**　配置 frps 地址、端口、鉴权 Token、传输协议与 TLS，支持连接测试、置顶和启用切换。同一时间启用一台服务器。
-- **🔀 隧道管理**　配置 TCP、UDP、HTTP、HTTPS 等代理，按类型设置本地服务、远程端口或域名。
+- **🔀 隧道管理**　配置 TCP、UDP、HTTP、HTTPS 等代理，按类型设置本地服务、远程端口或域名。逐条显示配置启用状态与注册结果，可查看相关日志和访问地址。运行中修改配置后，可「重启以应用」。
 - **📄 配置导入与导出**　在「服务器」页导入 `frpc.toml`，新增的服务器和隧道默认停用，可在各自页面启用。导出包含当前启用的服务器和隧道，并以 frpc 可读取的明文格式保存 Token 和隧道密钥。导入支持界面可编辑的配置字段，日志设置由应用管理。
 - **📦 Frp 下载管理**　在线下载并解压 frp，也可导入本地已有的 `frpc` 或 `frps`。
 - **🗂️ 窗口与外观**　支持系统托盘、关闭行为设置、明暗主题与图片背景。标题栏提供语言、主题、检查更新和 GitHub 四个快捷入口。
@@ -92,7 +92,7 @@
 
 ## 📥 下载安装
 
-当前 GPUI 正式版为 **[v2.1.1](https://github.com/SparksFly91/FrpcPilot/releases/tag/v2.1.1)**。下载与你的系统匹配的安装包。
+当前 GPUI 正式版为 **[v2.2.0](https://github.com/SparksFly91/FrpcPilot/releases/tag/v2.2.0)**。下载与你的系统匹配的安装包。
 
 | 平台 | 安装包 | 启动方式 |
 | --- | --- | --- |
@@ -107,13 +107,14 @@ Windows 和 Linux 的数据随可执行文件所在目录保存，macOS 的数�
 1. 在「Frp 下载」中下载或导入当前平台的 `frpc`。
 2. 在「服务器」中添加已有的 frps 服务器。保存后点击「测试」验证连接，再启用要使用的服务器。
 3. 在「隧道列表」中添加并启用需要的隧道。
-4. 返回「仪表盘」，选择 frpc 版本并一键启动，在同一页查看运行状态和实时日志。
+4. 返回「仪表盘」，选择 frpc 版本并一键启动。实时日志会记录连接信息、诊断摘要和本地 TCP 测试结果。
+5. 在「隧道列表」查看每条隧道的注册状态。失败时可打开「相关日志」。若有「待应用」的配置，点击「重启以应用」。
 
 ### 🔄 检查更新
 
 采用签名清单的版本会在启动时检查更新，也可从标题栏或「设置 → 关于」手动检查。应用使用内置公钥验证清单签名，再在后台下载当前平台的安装包并核对清单中的 SHA-256。校验通过后，点击「重启并更新」即可原地替换程序。更新需要安装目录的写权限，重启时会停止正在运行的 frpc。
 
-已安装 v2.1.0 或更早 GPUI 版本的用户，可以从发行页手动升级到 v2.1.1，接入签名更新渠道。自行打包的 AppImage 也可通过发行页手动安装。[发行历史](https://github.com/SparksFly91/FrpcPilot/releases)
+已安装 v2.1.0 或更早 GPUI 版本的用户，可以从发行页手动升级到 v2.2.0，接入签名更新渠道。自行打包的 AppImage 也可通过发行页手动安装。[发行历史](https://github.com/SparksFly91/FrpcPilot/releases)
 
 ***
 

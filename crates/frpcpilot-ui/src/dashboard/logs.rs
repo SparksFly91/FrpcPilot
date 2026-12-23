@@ -13,7 +13,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use super::DashboardView;
-use crate::{page_controls::panel, theme};
+use crate::{page_controls::panel, theme, tunnels::log_message};
 
 pub(super) struct LogPanel {
     list: ListState,
@@ -173,6 +173,6 @@ fn log_row(entry: &FrpcLogEvent, index: usize, cx: &App) -> AnyElement {
                 .text_color(color)
                 .child(entry.level.clone()),
         )
-        .child(div().flex_1().min_w_0().child(entry.message.clone()))
+        .child(div().flex_1().min_w_0().child(log_message(entry)))
         .into_any_element()
 }

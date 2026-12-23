@@ -149,6 +149,13 @@ impl AppRoot {
                 view.set_visible(page == NavPage::Dashboard, window, cx)
             });
         }
+        if let Some(tunnels) = &self.tunnels
+            && (self.active == NavPage::Tunnels || page == NavPage::Tunnels)
+        {
+            tunnels.update(cx, |view, cx| {
+                view.set_visible(page == NavPage::Tunnels, cx)
+            });
+        }
         match page {
             NavPage::Tunnels if self.tunnels.is_none() => {
                 self.tunnels = Some(cx.new(|cx| TunnelsView::new(window, cx)))

@@ -1,4 +1,7 @@
 mod form;
+mod status;
+
+use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -15,10 +18,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rust_i18n::t;
 
+use frpcpilot_core::config::enabled_server_addr;
 use frpcpilot_core::models::Tunnel;
 use frpcpilot_core::repo::tunnel;
+use frpcpilot_core::runner::{Registration, TunnelSnapshot};
 
 use self::form::TunnelForm;
+pub(crate) use self::status::log_message;
 use crate::page_controls::{confirm_delete, grid_columns, notice, page_header, panel};
 use crate::services::Services;
 
@@ -31,6 +37,11 @@ enum Change {
 
 pub(crate) struct TunnelsView {
     items: Vec<Tunnel>,
+    items_loaded: bool,
+    server_addr: Option<String>,
+    visible: bool,
+    tunnel_revision: u64,
+    restarting: bool,
     loading: bool,
     writing: bool,
     refresh_pending: bool,
@@ -42,6 +53,11 @@ impl TunnelsView {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut view = Self {
             items: Vec::new(),
+            items_loaded: false,
+            server_addr: None,
+            visible: true,
+            tunnel_revision: 0,
+            restarting: false,
             loading: false,
             writing: false,
             refresh_pending: false,
@@ -49,7 +65,35 @@ impl TunnelsView {
             window: window.window_handle(),
         };
         view.refresh(cx);
+        let background = cx.background_executor().clone();
+        cx.spawn(async move |view, cx| {
+            loop {
+                background.timer(Duration::from_millis(200)).await;
+                if view
+                    .update(cx, |view, cx| {
+                        if view.visible {
+                            let revision = cx.global::<Services>().runner.tunnel_revision();
+                            if view.tunnel_revision != revision {
+                                view.tunnel_revision = revision;
+                                cx.notify();
+                            }
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         view
+    }
+
+    pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.visible = visible;
+        if visible {
+            self.refresh(cx);
+        }
     }
 
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -66,13 +110,20 @@ impl TunnelsView {
         let runtime = services.runtime.handle();
         cx.spawn(async move |this, cx| {
             let result = runtime
-                .spawn(async move { tunnel::list(&pool).await.map_err(|error| error.to_string()) })
+                .spawn(async move {
+                    tokio::try_join!(tunnel::list(&pool), enabled_server_addr(&pool))
+                        .map_err(|error| error.to_string())
+                })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             let _ = this.update(cx, |view, cx| {
                 view.loading = false;
                 match result {
-                    Ok(items) => view.items = items,
+                    Ok((items, server)) => {
+                        view.items = items;
+                        view.items_loaded = true;
+                        view.server_addr = server;
+                    }
                     Err(message) => view.error = Some(message),
                 }
                 cx.notify();
@@ -162,26 +213,33 @@ impl TunnelsView {
         .detach();
     }
 
-    fn card(&self, item: &Tunnel, cx: &mut Context<Self>) -> Div {
+    fn card(
+        &self,
+        item: &Tunnel,
+        snapshot: &TunnelSnapshot,
+        pending: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let id = item.id;
         let busy = self.loading || self.writing;
         let name = item.name.clone();
         let edit = item.clone();
         let muted = cx.theme().muted_foreground;
-        let remote = if let Some(port) = item
-            .remote_port
-            .filter(|_| tunnel::uses_remote_port(&item.proxy_type))
-        {
-            Some(port.to_string())
-        } else if tunnel::uses_domains(&item.proxy_type) {
-            let domains = [item.custom_domains.as_deref(), item.subdomain.as_deref()]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(", ");
-            (!domains.is_empty()).then_some(domains)
-        } else {
-            None
+        let runtime = snapshot
+            .running
+            .as_ref()
+            .and_then(|run| run.statuses.get(&id));
+        let can_diagnose = snapshot
+            .diagnostics
+            .as_ref()
+            .is_some_and(|config| config.address(id).is_some());
+        let failure = runtime
+            .and_then(|status| status.failure)
+            .or_else(|| can_diagnose.then_some(snapshot.exit_failure).flatten());
+        let registration = match (runtime, failure) {
+            (Some(status), _) => Some(status.registration),
+            (None, Some(_)) => Some(Registration::Failed),
+            _ => None,
         };
         let local = if item.local_ip.contains(':') {
             format!("[{}]:{}", item.local_ip, item.local_port)
@@ -256,8 +314,18 @@ impl TunnelsView {
                     .when(item.pinned, |row| {
                         row.child(Tag::warning().child(t!("tunnel.pinned").to_string()))
                     })
-                    .when(item.enabled, |row| {
-                        row.child(Tag::success().child(t!("tunnel.enabled").to_string()))
+                    .child(if item.enabled {
+                        Tag::info()
+                            .outline()
+                            .child(t!("tunnel.runtime.enabled").to_string())
+                    } else {
+                        Tag::secondary()
+                            .outline()
+                            .child(t!("tunnel.runtime.disabled").to_string())
+                    })
+                    .child(status::registration_tag(registration))
+                    .when(pending, |row| {
+                        row.child(Tag::warning().child(t!("tunnel.runtime.pending").to_string()))
                     }),
             )
             .child(
@@ -274,19 +342,16 @@ impl TunnelsView {
                             )
                             .child(div().truncate().child(local)),
                     )
-                    .when_some(remote, |column, address| {
-                        column.child(
-                            h_flex()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_color(muted)
-                                        .child(t!("tunnel.remote").to_string()),
-                                )
-                                .child(div().truncate().child(address)),
-                        )
-                    }),
+                    .child(self.access_address(item, snapshot, registration, pending, cx)),
             )
+            .when_some(failure, |card, failure| {
+                card.child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().danger)
+                        .child(status::failure_description(failure)),
+                )
+            })
             .when_some(item.remark.as_ref(), |card, remark| {
                 card.child(
                     div()
@@ -298,38 +363,56 @@ impl TunnelsView {
             })
             .child(
                 h_flex()
+                    .mt_auto()
                     .flex_wrap()
-                    .gap_4()
+                    .items_center()
+                    .gap_3()
                     .text_sm()
-                    .pt_1()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(cx.theme().border.opacity(0.6))
                     .child(
                         h_flex()
-                            .gap_2()
+                            .flex_wrap()
+                            .gap_4()
                             .child(
-                                Switch::new(("tunnel-pin", id as u64))
-                                    .checked(item.pinned)
-                                    .disabled(busy)
-                                    .accessibility_label(t!("tunnel.pinned").to_string())
-                                    .on_change(cx.listener(move |view, value: &bool, _, cx| {
-                                        view.change(id, Change::Pin(*value), cx)
-                                    })),
+                                h_flex()
+                                    .gap_2()
+                                    .child(
+                                        Switch::new(("tunnel-pin", id as u64))
+                                            .checked(item.pinned)
+                                            .disabled(busy)
+                                            .accessibility_label(t!("tunnel.pinned").to_string())
+                                            .on_change(cx.listener(
+                                                move |view, value: &bool, _, cx| {
+                                                    view.change(id, Change::Pin(*value), cx)
+                                                },
+                                            )),
+                                    )
+                                    .child(t!("tunnel.pinned").to_string()),
                             )
-                            .child(t!("tunnel.pinned").to_string()),
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(
+                                        Switch::new(("tunnel-enable", id as u64))
+                                            .checked(item.enabled)
+                                            .disabled(busy)
+                                            .accessibility_label(t!("tunnel.enabled").to_string())
+                                            .on_change(cx.listener(
+                                                move |view, value: &bool, _, cx| {
+                                                    view.change(id, Change::Enable(*value), cx)
+                                                },
+                                            )),
+                                    )
+                                    .child(t!("tunnel.enabled").to_string()),
+                            ),
                     )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(
-                                Switch::new(("tunnel-enable", id as u64))
-                                    .checked(item.enabled)
-                                    .disabled(busy)
-                                    .accessibility_label(t!("tunnel.enabled").to_string())
-                                    .on_change(cx.listener(move |view, value: &bool, _, cx| {
-                                        view.change(id, Change::Enable(*value), cx)
-                                    })),
-                            )
-                            .child(t!("tunnel.enabled").to_string()),
-                    ),
+                    .child(h_flex().ml_auto().child(self.related_logs_button(
+                        id,
+                        can_diagnose,
+                        cx,
+                    ))),
             )
     }
 }
@@ -337,6 +420,12 @@ impl TunnelsView {
 impl Render for TunnelsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.loading || self.writing;
+        let snapshot = cx.global::<Services>().runner.tunnel_snapshot();
+        let pending = snapshot
+            .baseline
+            .as_ref()
+            .filter(|_| self.items_loaded)
+            .map_or_else(Default::default, |config| config.changes(&self.items));
         let header = page_header(
             t!("menu.tunnels").to_string(),
             h_flex()
@@ -347,7 +436,10 @@ impl Render for TunnelsView {
                         .label(t!("tunnel.refresh").to_string())
                         .loading(self.loading)
                         .disabled(busy)
-                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.refresh(cx))),
+                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                            cx.global::<Services>().runner.refresh_tunnel_status();
+                            view.refresh(cx);
+                        })),
                 )
                 .child(
                     Button::new("tunnel-add")
@@ -363,6 +455,9 @@ impl Render for TunnelsView {
         );
         let columns = grid_columns(window);
         let mut body = v_flex().gap_3().w_full().p_5();
+        if !pending.is_empty() || snapshot.restart.is_some() {
+            body = body.child(self.apply_banner(&pending, snapshot.restart.as_ref(), busy, cx));
+        }
         if let Some(error) = &self.error {
             body = body.child(
                 div()
@@ -386,7 +481,8 @@ impl Render for TunnelsView {
             );
         } else {
             for item in &self.items {
-                grid = grid.child(self.card(item, cx));
+                grid =
+                    grid.child(self.card(item, &snapshot, pending.tunnels.contains(&item.id), cx));
             }
         }
         v_flex().size_full().gap_3().child(header).child(
